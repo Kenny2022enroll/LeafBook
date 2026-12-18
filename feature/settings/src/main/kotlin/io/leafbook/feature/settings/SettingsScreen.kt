@@ -207,9 +207,9 @@ fun SettingsScreen(
                         Spacer(Modifier.width(Spacing.s))
                         LeafText(
                             text = when {
-                                !syncConfigured -> "用自己的服务器同步进度与笔记"
+                                !syncConfigured -> "进度与笔记同步到自己的服务器"
                                 state.settings.autoSyncEnabled -> "打开应用时自动同步"
-                                else -> "进度与笔记同步到自己的服务器"
+                                else -> "自动同步未开"
                             },
                             style = Leaf.type.bodySmall,
                             color = Leaf.colors.inkMuted,

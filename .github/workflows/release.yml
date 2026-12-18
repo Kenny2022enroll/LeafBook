@@ -1,0 +1,94 @@
+name: Release
+
+# Every push to main builds the release APK and publishes it as a GitHub Release.
+# The tag carries the version and the run number, so two runs of the same version
+# never collide: v0.2.0-1, v0.2.0-2, ...
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # The release key lives in repository secrets. Without them the APK is signed with a
+      # throwaway debug key: fine for trying a build, but it cannot be installed over another
+      # build and must not be shipped to a store.
+      - name: Prepare signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.LEAFBOOK_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.LEAFBOOK_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.LEAFBOOK_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.LEAFBOOK_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            cat > keystore.properties <<EOF
+          storeFile=$RUNNER_TEMP/release.keystore
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+            echo "signed=release" >> "$GITHUB_OUTPUT"
+          else
+            keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -alias androiddebugkey \
+              -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            cat > keystore.properties <<EOF
+          storeFile=$RUNNER_TEMP/debug.keystore
+          storePassword=android
+          keyAlias=androiddebugkey
+          keyPassword=android
+          EOF
+            echo "signed=debug" >> "$GITHUB_OUTPUT"
+          fi
+        id: signing
+
+      - name: Read version
+        id: version
+        run: echo "name=$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Build release APK
+        run: ./gradlew -Pleafbook.mavenMirror=none --console=plain assembleRelease
+
+      - name: Name the APK
+        id: apk
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          suffix=""
+          if [ "$SIGNED" = "debug" ]; then suffix="-debug-signed"; fi
+          file="LeafBook-v${VERSION}-${GITHUB_RUN_NUMBER}${suffix}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$file"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ steps.apk.outputs.file }}
+          VERSION: ${{ steps.version.outputs.name }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          tag="v${VERSION}-${GITHUB_RUN_NUMBER}"
+          if [ "$SIGNED" = "debug" ]; then
+            note="此安装包用的是临时调试签名，只能全新安装，不能覆盖升级，也不要分发到应用商店。要正式签名，请在仓库 Secrets 里配置 \`LEAFBOOK_KEYSTORE_BASE64\`、\`LEAFBOOK_STORE_PASSWORD\`、\`LEAFBOOK_KEY_ALIAS\`、\`LEAFBOOK_KEY_PASSWORD\`。"
+          else
+            note="此安装包使用正式签名，可以覆盖安装同签名的旧版本。"
+          fi
+          gh release create "$tag" "$FILE" --title "LeafBook v${VERSION} (build ${GITHUB_RUN_NUMBER})" --notes "$note"
