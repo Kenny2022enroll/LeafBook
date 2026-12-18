@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A leaf riding in a paper boat, centred in the adaptive-icon safe zone (66dp circle). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Sail / leaf -->
+    <path
+        android:fillColor="#2E7D5B"
+        android:pathData="M54,24 C41.5,35 41.5,51 54,61 C66.5,51 66.5,35 54,24 Z" />
+    <!-- Lighter half of the leaf -->
+    <path
+        android:fillColor="#4A9C78"
+        android:pathData="M54,24 C54,35 54,51 54,61 C66.5,51 66.5,35 54,24 Z" />
+    <!-- Midrib -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#F4EBDD"
+        android:strokeAlpha="0.85"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M54,30 L54,60" />
+    <!-- Hull -->
+    <path
+        android:fillColor="#6B4F3A"
+        android:pathData="M30,66 C34,78 74,78 78,66 Z" />
+    <!-- Waterline -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#6B4F3A"
+        android:strokeAlpha="0.45"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M40,82 C46,85 62,85 68,82" />
+</vector>

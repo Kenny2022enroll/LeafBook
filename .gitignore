@@ -1,0 +1,41 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+.kotlin/
+
+# Android / IDE
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.keystore
+!debug.keystore
+release/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test / coverage
+*.hprof
+outputs/
+*.log
+
+# Secrets: signing config and server credentials never belong in git.
+keystore.properties
+*.jks
+*.keystore
+keystore/
+secrets/
+
+# Local agent tooling: session state, scan reports and source snapshots never belong in git.
+.mimosa/
+.workbuddy/
+.zcode/

@@ -1,0 +1,31 @@
+# LeafBook is minified in release builds. These are the parts reflection still reaches:
+# kotlinx.serialization finds the generated serializer through a static companion method, and
+# Room's generated code is looked up by name.
+
+-keepattributes *Annotation*, InnerClasses, Signature, Exceptions
+
+# kotlinx.serialization: keep the generated serializers and the classes that carry them.
+-keepclassmembers class **$$serializer {
+    *** serializer(...);
+}
+-keep,includedescriptorclasses class io.leafbook.**$$serializer { *; }
+-keepclasseswithmembers class io.leafbook.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# Enum values are read back by name from the database and from sync documents.
+-keepclassmembers enum io.leafbook.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+# OkHttp, when the network module is part of a release build.
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+
+# Compose and AndroidX ship their own rules; this keeps stack traces readable in crash reports.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Books are the user's own (often large) files and are synced explicitly, so cloud backup only
+  carries the database and preferences. Sync credentials are excluded because they are sealed with
+  a hardware keystore key that does not survive a backup/restore.
+-->
+<full-backup-content>
+    <exclude domain="file" path="books" />
+    <exclude domain="file" path="fonts" />
+</full-backup-content>

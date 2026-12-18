@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Self-hosted WebDAV is a first-class feature: a NAS at home is almost always reached over plain
+  HTTP on the local network. Android blocks cleartext traffic by default from API 28 on, which
+  made every such server fail before a request was even sent — so cleartext is allowed here.
+  The app talks to nothing except the server address the reader typed in.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

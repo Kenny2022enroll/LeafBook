@@ -1,0 +1,65 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Google Maven is reachable from GitHub runners; the Huawei mirror is for networks where
+      # it is not. Override the default from gradle.properties for CI.
+      - name: Unit tests
+        run: >
+          ./gradlew
+          -Pleafbook.mavenMirror=none
+          --console=plain
+          :core:model:test
+          :core:parser:test
+          :core:layout:test
+          :core:network:test
+          :core:datastore:testDebugUnitTest
+          :core:database:testDebugUnitTest
+          :core:data:testDebugUnitTest
+          :core:ui:testDebugUnitTest
+          :feature:reader:testDebugUnitTest
+
+      - name: Assemble debug APK
+        run: ./gradlew -Pleafbook.mavenMirror=none --console=plain assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: leafbook-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Android Lint
+        run: ./gradlew -Pleafbook.mavenMirror=none --console=plain :app:lintDebug
