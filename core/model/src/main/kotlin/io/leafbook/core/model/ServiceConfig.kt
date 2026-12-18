@@ -36,6 +36,8 @@ data class WebDavConfig(
     /** Folder created on the server to hold the sync data. */
     val remoteDir: String = "/leafbook",
     val autoSync: Boolean = false,
+    /** Sync original book files and covers in addition to notes, bookmarks, progress and settings. */
+    val syncBooks: Boolean = true,
     /**
      * Trust any certificate, including a self-signed one.
      *

@@ -1,8 +1,7 @@
 # LeafBook
 
 A small open-source e-book reader for Android. Offline first: no account, no ads, no telemetry.
-Your books stay on your phone, sync can live on your own WebDAV server, and the assistant can use
-your own API key.
+Your books stay on your phone (or on your own WebDAV server, if you let sync carry them), and the assistant can use your own API key.
 
 > Status: 0.1 (MVP). The modules carry 433 unit tests (JVM and Robolectric) and
 > both the debug and the R8-shrunk release APK build, but the app **has not been run on a real
@@ -25,8 +24,9 @@ your own API key.
 - **Statistics**: today, this week, all time; streaks; daily goal; what is being read.
 - **Shelf**: covers (a generated cloth cover when the file has none), progress, grid, five
   sorts, groups, archive, search, batch delete; imports are de-duplicated by content hash.
-- **Sync**: your own WebDAV. Progress, highlights, notes, bookmarks and reading settings travel;
-  the books do not — two devices match the same file by its content hash.
+- **Sync**: your own WebDAV. Progress, highlights, notes, bookmarks and reading settings travel, and
+  so do the book files and covers (you can turn that off): deduplicated by content hash, and a
+  device downloads only the books it is missing.
 - **AI (BYOK)**: any OpenAI-compatible endpoint, used to summarise, explain or translate the
   selected passage, streamed as it is written. Confirmation before every request is on by default;
   the key is sealed with the Android Keystore.

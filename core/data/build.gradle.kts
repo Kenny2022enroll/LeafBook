@@ -25,6 +25,9 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    // The WebDAV listing reader falls back to kxml2 in a test without Android classes; the app
+    // only compiles against it, so the engine has to be put on this module's test classpath.
+    testImplementation(libs.kxml2)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
 }

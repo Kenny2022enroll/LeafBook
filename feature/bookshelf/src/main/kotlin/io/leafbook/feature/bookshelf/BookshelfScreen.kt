@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,9 +50,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -262,7 +272,15 @@ fun BookshelfScreen(
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
-                else -> ShelfGrid(state = state, viewModel = viewModel)
+                else -> ShelfGrid(
+                    state = state,
+                    viewModel = viewModel,
+                    // The box and the ledger are the end of the whole shelf; a group or a search is
+                    // a part of it, and shows books only.
+                    showEnd = state.query.isBlank() && state.selectedGroup == ShelfGroups.ALL && !state.selecting,
+                    onArchive = { showArchived = true },
+                    onStats = onStats,
+                )
             }
         }
     }
@@ -436,30 +454,51 @@ fun BookshelfScreen(
 /**
  * The button that brings a book in.
  *
- * A pill rather than a circle, because it carries a word as well as a mark: the reader has to
- * know that this is the way to add a book, not one more icon on the bar.
+ * It is a book itself: a blank volume standing on a short plank in the corner of the shelf, with
+ * room for one more written on its cover. A book is the one thing a reader looks for on a shelf.
  */
 @Composable
 private fun ImportButton(onClick: () -> Unit) {
     val colors = Leaf.colors
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(Radii.pill))
-            .background(colors.river)
-            .shadow(
-                elevation = 10.dp,
-                shape = RoundedCornerShape(Radii.pill),
-                clip = false,
-                ambientColor = colors.shadow,
-                spotColor = colors.shadow,
+    val cover = Brush.verticalGradient(
+        listOf(colors.river, lerp(Color.Black, colors.river, 0.72f)),
+    )
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .size(width = 54.dp, height = 78.dp)
+                .shadow(
+                    elevation = 10.dp,
+                    shape = RoundedCornerShape(5.dp),
+                    clip = false,
+                    ambientColor = colors.shadow,
+                    spotColor = colors.shadow,
+                )
+                .clip(RoundedCornerShape(5.dp))
+                .background(cover)
+                .pressable(role = Role.Button) { onClick() }
+                .semantics { contentDescription = "导入书籍" },
+            contentAlignment = Alignment.Center,
+        ) {
+            // The fold of the spine, as on every other book on the shelf.
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .width(5.dp)
+                    .background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.26f), Color.Transparent))),
             )
-            .pressable { onClick() }
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        LeafIcon(Icons.Outlined.Upload, contentDescription = null, tint = colors.riverInk, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        LeafText(text = "导入", style = Leaf.type.button, color = colors.riverInk)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                LeafIcon(Icons.Outlined.Add, contentDescription = null, tint = colors.riverInk, modifier = Modifier.size(26.dp))
+                LeafText(text = "导入", style = Leaf.type.label, color = colors.riverInk)
+            }
+        }
+        Box(
+            Modifier
+                .padding(top = 1.dp)
+                .size(width = 64.dp, height = PLANK_HEIGHT + 2.dp)
+                .shelfPlank(PLANK_HEIGHT, 2.dp),
+        )
     }
 }
 
@@ -535,7 +574,13 @@ private fun GroupRow(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ShelfGrid(state: BookshelfUiState, viewModel: BookshelfViewModel) {
+private fun ShelfGrid(
+    state: BookshelfUiState,
+    viewModel: BookshelfViewModel,
+    showEnd: Boolean,
+    onArchive: () -> Unit,
+    onStats: () -> Unit,
+) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // The shelf follows the screen - turned, folded open, set on a tablet - so that a cover
         // keeps the size a cover should have. A number the reader has named is kept instead.
@@ -561,6 +606,222 @@ private fun ShelfGrid(state: BookshelfUiState, viewModel: BookshelfViewModel) {
                     onPrewarm = { viewModel.prewarm(it.book.id) },
                 )
             }
+            if (showEnd) {
+                item(key = "shelf-end") {
+                    ShelfEnd(columns = columns, archived = state.archived.size, streak = state.streak, onArchive = onArchive, onStats = onStats)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The end of the shelf: the box books are put away in, and the ledger that says how much has
+ * been read.
+ *
+ * They stand on a plank of their own, under the last row of books, and they carry their names
+ * under them the way the books do - a thing on a shelf that does not say what it is is a
+ * decoration.
+ */
+@Composable
+private fun ShelfEnd(
+    columns: Int,
+    archived: Int,
+    streak: Int,
+    onArchive: () -> Unit,
+    onStats: () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val cell = ((maxWidth - Spacing.s * (columns - 1)) / columns).coerceAtLeast(1.dp)
+        val boxWidth = cell
+        val boxHeight = cell * 0.62f
+        val ledgerWidth = cell * 0.58f
+        val ledgerHeight = cell * 1.16f
+        Column(Modifier.fillMaxWidth()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(ledgerHeight + PLANK_HEIGHT + PLANK_SHADE)
+                    .shelfPlank(PLANK_HEIGHT, PLANK_SHADE),
+            ) {
+                Row(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(bottom = PLANK_HEIGHT + PLANK_SHADE)
+                        // A little more room than between two books: these are not books.
+                        .padding(end = Spacing.xs),
+                    horizontalArrangement = Arrangement.spacedBy(BOOK_GAP),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Ledger(width = ledgerWidth, height = ledgerHeight, streak = streak, onClick = onStats)
+                    ArchiveBox(width = boxWidth, height = boxHeight, count = archived, onClick = onArchive)
+                }
+            }
+            // The names, each under the thing it belongs to: set by place, as a book's name is.
+            Box(Modifier.fillMaxWidth().padding(top = Spacing.xs)) {
+                var x = 0.dp
+                listOf(
+                    Triple("阅读统计", if (streak > 0) "连续 ${streak} 天" else "读过多少", ledgerWidth),
+                    Triple("归档", if (archived > 0) "${archived} 本" else "空的", boxWidth),
+                ).forEach { (name, under, thingWidth) ->
+                    ShelfEndName(
+                        name = name,
+                        under = under,
+                        width = thingWidth,
+                        modifier = Modifier.offset(x = x),
+                    )
+                    x += thingWidth + BOOK_GAP
+                }
+            }
+        }
+    }
+}
+
+/** The name under a thing on the shelf, set the way a book's name is. */
+@Composable
+private fun ShelfEndName(name: String, under: String, width: Dp, modifier: Modifier = Modifier) {
+    Column(modifier.width(width)) {
+        LeafText(text = name, style = Leaf.type.excerpt, color = Leaf.colors.ink, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        LeafText(text = under, style = Leaf.type.labelSmall, color = Leaf.colors.inkFaint, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * The archive box.
+ *
+ * A cardboard box with its flaps folded shut and a label on the front that says how many books
+ * are inside. It is wider than it is tall, because a box of books is.
+ */
+@Composable
+private fun ArchiveBox(width: Dp, height: Dp, count: Int, onClick: () -> Unit) {
+    val colors = Leaf.colors
+    // Cardboard is wood that has lost its grain: the plank's colour, most of the way to paper.
+    val kraft = lerp(colors.paper, colors.board, 0.78f)
+    val inside = lerp(Color.Black, kraft, 0.70f)
+    val lid = lerp(colors.paper, kraft, 0.45f)
+    val shape = RoundedCornerShape(3.dp)
+    Box(
+        Modifier
+            .width(width)
+            .height(height)
+            .shadow(
+                elevation = 8.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = colors.shadow,
+                spotColor = colors.shadow,
+            )
+            .clip(shape)
+            .drawBehind {
+                val flapHeight = size.height * 0.17f
+                val hairline = 1.dp.toPx()
+                // The front of the box.
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to kraft,
+                        1f to inside,
+                        startY = flapHeight,
+                        endY = size.height,
+                    ),
+                    topLeft = Offset(0f, flapHeight),
+                    size = Size(size.width, size.height - flapHeight),
+                )
+                // The flaps, folded over the top, and the seam where they meet.
+                drawRect(color = lid, topLeft = Offset.Zero, size = Size(size.width, flapHeight))
+                drawLine(
+                    color = inside,
+                    start = Offset(size.width / 2f, 0f),
+                    end = Offset(size.width / 2f, flapHeight),
+                    strokeWidth = hairline,
+                )
+                // The shadow the folded flaps throw on the front.
+                drawRect(
+                    color = Color.Black.copy(alpha = 0.10f),
+                    topLeft = Offset(0f, flapHeight),
+                    size = Size(size.width, flapHeight * 0.55f),
+                )
+            }
+            .pressable(role = Role.Button) { onClick() }
+            .semantics { contentDescription = if (count > 0) "归档，$count 本" else "归档，空的" },
+        contentAlignment = Alignment.Center,
+    ) {
+        // The label on the front of the box.
+        Column(
+            Modifier
+                .padding(top = height * 0.14f)
+                .clip(RoundedCornerShape(2.dp))
+                .background(colors.leaf)
+                .border(1.dp, colors.rule, RoundedCornerShape(2.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            LeafText(text = "归档", style = Leaf.type.labelSmall, color = colors.ink, maxLines = 1)
+            LeafText(text = if (count > 0) "${count} 本" else "空的", style = Leaf.type.labelSmall, color = colors.inkMuted, maxLines = 1)
+        }
+    }
+}
+
+/**
+ * The ledger: a slim volume that keeps count of the reading.
+ *
+ * The days in a row are written on its cover, so that the streak is something the reader passes
+ * on the shelf rather than a number to go and look for.
+ */
+@Composable
+private fun Ledger(width: Dp, height: Dp, streak: Int, onClick: () -> Unit) {
+    val colors = Leaf.colors
+    val cover = Brush.verticalGradient(listOf(colors.riverSoft, lerp(colors.riverSoft, colors.river, 0.45f)))
+    val ink = colors.riverInkSoft
+    val shape = RoundedCornerShape(5.dp)
+    Box(
+        Modifier
+            .width(width)
+            .height(height)
+            .shadow(
+                elevation = 8.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = colors.shadow,
+                spotColor = colors.shadow,
+            )
+            .clip(shape)
+            .background(cover)
+            .pressable(role = Role.Button) { onClick() }
+            .semantics { contentDescription = "阅读统计" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxHeight()
+                .width(4.dp)
+                .background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.22f), Color.Transparent))),
+        )
+        // A ruled line across the foot of the cover, as on a ledger page.
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = height * 0.14f)
+                .fillMaxWidth(0.6f)
+                .height(1.dp)
+                .background(ink.copy(alpha = 0.35f)),
+        )
+        Column(
+            Modifier.padding(horizontal = 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            LeafText(
+                text = if (streak > 0) "$streak" else "阅读",
+                style = Leaf.type.numeric,
+                color = ink,
+                maxLines = 1,
+            )
+            LeafText(
+                text = if (streak > 0) "天连续" else "统计",
+                style = Leaf.type.labelSmall,
+                color = ink,
+                maxLines = 1,
+            )
         }
     }
 }

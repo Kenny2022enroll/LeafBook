@@ -59,10 +59,14 @@ class WebDavException(
  */
 class WebDavClient(
     baseUrl: String,
-    private val username: String = "",
-    private val password: String = "",
+    username: String = "",
+    password: String = "",
     client: OkHttpClient = LeafBookHttp.client(),
 ) {
+    // A password manager or a copy-paste adds a line break or a blank to what it fills in, and no
+    // server counts those as part of a user name or a password.
+    private val username: String = username.trim()
+    private val password: String = password.trim()
     constructor(config: WebDavConfig, client: OkHttpClient = LeafBookHttp.client(config.allowSelfSigned)) :
         this(config.url, config.username, config.password, client)
 
@@ -422,7 +426,9 @@ class WebDavClient(
 
     /** What the HTTP status means for a reader who typed a server address. */
     private fun describeStatus(status: Int, what: String): String = when {
-        status == 401 -> "用户名或密码不对"
+        status == 401 ->
+            // Without a user name and a password nothing was sent that a server could refuse.
+            if (username.isEmpty() && password.isEmpty()) "服务器要求登录，请填写用户名和密码" else "用户名或密码不对"
         status == 403 -> "服务器拒绝访问这个位置，请检查账号权限"
         status == 404 -> "服务器上没有这个路径"
         status == 405 -> "服务器不接受这个请求方式（可能不是 WebDAV 服务）"

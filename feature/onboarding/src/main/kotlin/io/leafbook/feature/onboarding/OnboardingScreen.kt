@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -254,7 +255,7 @@ private fun IntroPage(page: Int) {
         else -> {
             ArtIcon(Icons.Outlined.CloudSync)
             Title("你的书只属于你")
-            Body("没有账号，也没有我们的服务器。想在几台设备间接着读，就用自己的 WebDAV：群晖、Nextcloud、坚果云都可以。书本身不会上传。")
+            Body("没有账号，也没有我们的服务器。想在几台设备间接着读，就用自己的 WebDAV：群晖、Nextcloud、坚果云都可以。书只放在你自己的服务器上。")
             Spacer(Modifier.height(Spacing.xl))
             Spacer(Modifier.height(Spacing.xl))
             Body("接下来先调好四样东西，以后都能在设置里改。", color = Leaf.colors.inkFaint)
@@ -518,7 +519,7 @@ private fun TransitionChoice(
 private fun SyncStep(state: OnboardingUiState, viewModel: OnboardingViewModel) {
     StepHead(
         "接上你自己的同步",
-        "用自己的 WebDAV 同步阅读进度、划线笔记和设置；书不会上传。现在不想填也可以，稍后在设置里填。",
+        "用自己的 WebDAV 同步阅读进度、划线笔记和设置，书本原件也会带过去；现在不想填也可以，稍后在设置里填。",
     )
     LeafTextField(
         value = state.webDav.url,
@@ -532,6 +533,7 @@ private fun SyncStep(state: OnboardingUiState, viewModel: OnboardingViewModel) {
         onValueChange = { value -> viewModel.updateWebDav { it.copy(username = value) } },
         label = "用户名",
         placeholder = "可以留空",
+        contentType = ContentType.Username,
         modifier = Modifier.padding(vertical = Spacing.xs),
     )
     val shown = remember { mutableStateOf(false) }
@@ -541,6 +543,7 @@ private fun SyncStep(state: OnboardingUiState, viewModel: OnboardingViewModel) {
         label = "密码",
         placeholder = "加密后只存在这台设备上",
         singleLine = true,
+        contentType = ContentType.Password,
         visualTransformation = if (shown.value) VisualTransformation.None else PasswordVisualTransformation(),
         trailing = { LeafTextButton(text = if (shown.value) "隐藏" else "显示", onClick = { shown.value = !shown.value }) },
         modifier = Modifier.padding(vertical = Spacing.xs),

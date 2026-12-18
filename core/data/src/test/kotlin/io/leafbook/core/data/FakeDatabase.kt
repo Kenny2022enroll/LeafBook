@@ -159,6 +159,7 @@ private class FakeBookmarkDao(private val db: FakeDatabase) : BookmarkDao {
 
     override fun observeForBook(bookId: Long): Flow<List<BookmarkEntity>> = db.observe { forBook(bookId) }
     override suspend fun getForBook(bookId: Long): List<BookmarkEntity> = forBook(bookId)
+    override suspend fun getById(id: Long): BookmarkEntity? = db.bookmarks[id]
 
     override suspend fun insert(bookmark: BookmarkEntity): Long {
         val id = if (bookmark.id == 0L) db.nextId() else bookmark.id

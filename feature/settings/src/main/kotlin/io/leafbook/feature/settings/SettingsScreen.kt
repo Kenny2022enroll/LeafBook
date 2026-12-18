@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
@@ -225,7 +226,7 @@ fun SettingsScreen(
                 ) {
                     LeafText(
                         text = "用自己的 WebDAV（群晖、Nextcloud、坚果云、Apache mod_dav 等）同步阅读进度、划线笔记和设置。" +
-                            "书本身不会上传：两台设备导入同一个文件时，按内容校验值对上。自建同步永久免费。",
+                            "书本原件和封面也会传到这台服务器（下面可以关掉），按内容校验值去重，另一台设备缺哪本才下载哪本。自建同步永久免费。",
                         style = Leaf.type.bodySmall,
                         color = Leaf.colors.inkMuted,
                         modifier = Modifier.padding(horizontal = Spacing.l, vertical = Spacing.s),
@@ -246,11 +247,13 @@ fun SettingsScreen(
                         label = "用户名",
                         value = state.webDav.username,
                         placeholder = "可以留空",
+                        contentType = ContentType.Username,
                         onValueChange = { value -> viewModel.updateWebDav { it.copy(username = value) } },
                     )
                     SecretField(
                         label = "密码",
                         value = state.webDav.password,
+                        contentType = ContentType.Password,
                         onValueChange = { value -> viewModel.updateWebDav { it.copy(password = value) } },
                     )
                     Field(
@@ -266,7 +269,14 @@ fun SettingsScreen(
                         onCheckedChange = { on -> viewModel.updateWebDav { it.copy(allowSelfSigned = on) } },
                     )
                     SwitchRow(
-                        title = "打开应用时自动同步",
+                        title = "同步书本原件与封面",
+                        subtitle = "按文件哈希去重，仅在缺失时传输，不重复消耗坚果云流量",
+                        checked = state.webDav.syncBooks,
+                        onCheckedChange = { on -> viewModel.updateWebDav { it.copy(syncBooks = on) } },
+                    )
+                    SwitchRow(
+                        title = "实时无感同步",
+                        subtitle = "打开应用及阅读、笔记、书签、设置变更后自动合并增量同步",
                         checked = state.settings.autoSyncEnabled,
                         onCheckedChange = { on ->
                             viewModel.updateSettings { it.copy(autoSyncEnabled = on) }
@@ -379,7 +389,7 @@ fun SettingsScreen(
                         modifier = Modifier.padding(horizontal = Spacing.l, vertical = Spacing.s),
                     )
                     LeafText(
-                        text = "书不上传。同步是你自己的服务器，AI 是你自己的密钥，没有账号，也就没有我们的服务器。" +
+                        text = "书只传到你自己的服务器，或者不传。同步是你自己的服务器，AI 是你自己的密钥，没有账号，也就没有我们的服务器。" +
                             "读书卡是唯一为你准备好的、可以被你自己带走的东西：读完了，按一下，它就变成一段可以复制的文字。",
                         style = Leaf.type.bodySmall,
                         color = Leaf.colors.inkMuted,
@@ -694,6 +704,7 @@ private fun Field(
     placeholder: String,
     onValueChange: (String) -> Unit,
     keyboardType: KeyboardType = KeyboardType.Text,
+    contentType: ContentType? = null,
 ) {
     LeafTextField(
         value = value,
@@ -701,12 +712,18 @@ private fun Field(
         label = label,
         placeholder = placeholder,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        contentType = contentType,
         modifier = Modifier.padding(horizontal = Spacing.l, vertical = 4.dp),
     )
 }
 
 @Composable
-private fun SecretField(label: String, value: String, onValueChange: (String) -> Unit) {
+private fun SecretField(
+    label: String,
+    value: String,
+    contentType: ContentType? = null,
+    onValueChange: (String) -> Unit,
+) {
     var visible by remember { mutableStateOf(false) }
     LeafTextField(
         value = value,
@@ -715,6 +732,7 @@ private fun SecretField(label: String, value: String, onValueChange: (String) ->
         singleLine = true,
         visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        contentType = contentType,
         trailing = {
             // The key stays hidden by default: this is a screen someone may be looking over.
             LeafIconButton(

@@ -93,10 +93,16 @@ class AnnotationRepository(
             excerpt = excerpt.take(MAX_EXCERPT_CHARS),
             createdAt = clock.now(),
         )
-        return bookmark.copy(id = bookmarkDao.insert(bookmark.toEntity()))
+        val id = bookmarkDao.insert(bookmark.toEntity())
+        syncStateDao.mark(bookId, annotations = true)
+        return bookmark.copy(id = id)
     }
 
-    suspend fun deleteBookmark(bookmarkId: Long) = bookmarkDao.deleteById(bookmarkId)
+    suspend fun deleteBookmark(bookmarkId: Long) {
+        val existing = bookmarkDao.getById(bookmarkId) ?: return
+        bookmarkDao.deleteById(bookmarkId)
+        syncStateDao.mark(existing.bookId, annotations = true)
+    }
 
     internal companion object {
         /** Longer ranges are a slip of the finger across the whole chapter, not something anyone means to keep. */

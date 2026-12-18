@@ -45,6 +45,8 @@ data class BookshelfUiState(
     val importing: ImportBatchProgress? = null,
     val loading: Boolean = true,
     val archived: List<ShelfEntry> = emptyList(),
+    /** Days in a row the reader has read for; it is written on the ledger at the end of the shelf. */
+    val streak: Int = 0,
 ) {
     val selecting: Boolean get() = selection.isNotEmpty()
 
@@ -89,6 +91,7 @@ class BookshelfViewModel(
         importing,
         loading,
         graph.books.observeArchived(),
+        graph.stats.observeOverview(),
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val shelf = values[0] as List<ShelfEntry>
@@ -104,6 +107,7 @@ class BookshelfViewModel(
         val isLoading = values[7] as Boolean
         @Suppress("UNCHECKED_CAST")
         val archived = values[8] as List<ShelfEntry>
+        val streak = (values[9] as io.leafbook.core.data.ReadingOverview).currentStreak
 
         val inGroup = ShelfOrder.filter(shelf, settings.selectedGroupId, membership)
         val searched = if (search.isBlank()) {
@@ -126,6 +130,7 @@ class BookshelfViewModel(
             importing = progress,
             loading = isLoading,
             archived = archived.sortedBy { it.book.title },
+            streak = streak,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BookshelfUiState())
 

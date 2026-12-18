@@ -363,6 +363,29 @@ class HtmlToBlocksTest {
     }
 
     @Test
+    fun notesSetBesideTheirReferenceOpenFromTheLinkToo() {
+        val built = convert(
+            "<p>Text<a epub:type='noteref' href='#n1'>[1]</a>, <a role='doc-noteref' href='#n2'>[2]</a> and <a href='#n3'>[3]</a>.</p>" +
+                "<p id='n1'>A remark set right below its paragraph.</p>" +
+                "<div id='n2'>An untyped box a noteref points at.</div>" +
+                "<aside id='n3'>An aside nothing calls a note.</aside>" +
+                "<p id='n4'>A passage an ordinary link leads to.</p>" +
+                "<p>See <a href='#n4'>there</a>. <a href='notes.xhtml#n5'>[5]</a></p><p>End</p>",
+        )
+        // The notes are passages of the chapter as the author set it; they are not taken out.
+        assertEquals(7, built.blocks.size)
+        val first = built.blocks[0] as ContentBlock.TextBlock
+        assertEquals("A remark set right below its paragraph.", first.spans[0].note)
+        assertEquals("An untyped box a noteref points at.", first.spans[1].note)
+        assertEquals("An aside nothing calls a note.", first.spans[2].note)
+        val last = built.blocks[5] as ContentBlock.TextBlock
+        // A link into the book is still a link into the book.
+        assertNull(last.spans[0].note)
+        assertNull(last.spans[1].note)
+        assertEquals(setOf("n1", "n2", "n3"), built.notes.keys)
+    }
+
+    @Test
     fun aHiddenChapterIsNotMistakenForAFootnote() {
         val longText = "word ".repeat(500)
         val built = convert("<p>See <a href='#ch2'>there</a>.</p><section id='ch2' style='display:none'><p>$longText</p></section>")

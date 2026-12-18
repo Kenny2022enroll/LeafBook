@@ -1,5 +1,6 @@
 package io.leafbook.core.network
 
+import org.kxml2.io.KXmlParser
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
 import org.xmlpull.v1.XmlPullParserFactory
@@ -34,7 +35,7 @@ internal object WebDavXml {
         }
         val entries = ArrayList<RemoteEntry>()
         try {
-            val parser = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }.newPullParser()
+            val parser = newParser()
             parser.setInput(StringReader(xml))
             var event = parser.eventType
             // Only the root and its children are of interest; a reply that ends before the root is
@@ -51,6 +52,20 @@ internal object WebDavXml {
         }
 
         return entries
+    }
+
+    /**
+     * A namespace-aware pull parser.
+     *
+     * The factory is asked first: on a phone it returns the system's parser. A plain JVM unit test
+     * without Robolectric gets the stub from android.jar instead, which throws "not mocked", so the
+     * app's own `kxml2` is used directly there. (Naming the class first does not work the other way
+     * round: under Robolectric that name resolves to a copy that only runs inside its sandbox.)
+     */
+    private fun newParser(): XmlPullParser = try {
+        XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }.newPullParser()
+    } catch (e: Exception) {
+        KXmlParser().also { it.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true) }
     }
 
     /**

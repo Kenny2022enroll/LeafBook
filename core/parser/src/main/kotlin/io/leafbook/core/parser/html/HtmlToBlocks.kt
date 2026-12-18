@@ -43,6 +43,9 @@ class HtmlToBlocks(
     /** `id`s that a link of this document points at; a hidden or note-typed element among them becomes a popup note. */
     private var referencedIds: Set<String> = emptySet()
 
+    /** `id`s that a link calls a note (`epub:type="noteref"`, `role="doc-noteref"`), or that belong to an `<aside>`. */
+    private var noteIds: Set<String> = emptySet()
+
     /** Block-level context inherited by everything below the current element. */
     private data class Frame(
         val style: BlockStyle = BlockStyle.BODY,
@@ -78,9 +81,16 @@ class HtmlToBlocks(
 
     fun convert(root: XmlElement): BuiltBlocks {
         val body = root.descendants("body").firstOrNull() ?: root.documentElement() ?: root
-        referencedIds = body.descendants("a")
-            .mapNotNull { element -> element.attrAny("href", "xlink:href")?.takeIf { it.startsWith("#") }?.let(ResourcePaths::fragmentOf) }
-            .toSet()
+        val links = body.descendants("a").toList()
+        // Where a link leads inside this document, as an `id`.
+        val target: (XmlElement) -> String? = { link ->
+            link.attrAny("href", "xlink:href")?.takeIf { it.startsWith("#") }?.let(ResourcePaths::fragmentOf)
+        }
+        referencedIds = links.mapNotNull(target).toSet()
+        noteIds = buildSet {
+            links.filter(::isNoteReference).mapNotNull(target).forEach(::add)
+            body.descendants("aside").mapNotNull { it.attr("id") }.filterTo(this) { it in referencedIds }
+        }
         // Font sizes are relative to <body>, whatever the body itself asked for.
         frame = Frame(lang = body.attrAny("xml:lang", "lang"))
         for (child in body.children) processNode(child)
@@ -128,6 +138,11 @@ class HtmlToBlocks(
             out.addNote(id, noteText(element))
             return
         }
+        // A note the reference calls a note can be set in the flow of the chapter: a remark beside
+        // the paragraph it belongs to, or an <aside> that carries no type. It stays where the
+        // author put it, and its text is kept for the popup all the same - without it the
+        // reference would only jump the page to the note and nothing would open.
+        if (id != null && id in noteIds) out.addNote(id, noteText(element))
         if (name == "nav" && element.attr("epub:type")?.contains("toc") == true) return
         out.anchor(id)
 
@@ -663,6 +678,11 @@ class HtmlToBlocks(
 
     private fun isFootnote(element: XmlElement): Boolean =
         element.attr("epub:type")?.split(' ', '\t')?.any { it.lowercase() in FOOTNOTE_TYPES } == true
+
+    /** Whether a link leads to a note rather than to a place in the book. */
+    private fun isNoteReference(link: XmlElement): Boolean =
+        link.attr("epub:type")?.split(' ', '\t')?.any { it.equals("noteref", ignoreCase = true) } == true ||
+            link.attr("role")?.split(' ', '\t')?.any { it.equals("doc-noteref", ignoreCase = true) } == true
 
     private fun looksLikeSceneBreak(text: String): Boolean {
         val compact = text.filterNot { it.isWhitespace() || it == '\u3000' }

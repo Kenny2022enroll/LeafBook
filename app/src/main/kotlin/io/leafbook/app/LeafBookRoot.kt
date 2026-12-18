@@ -129,7 +129,7 @@ fun LeafBookRoot(
                     popEnterTransition = { EnterTransition.None },
                     popExitTransition = {
                         if (opener.phase == BookOpenController.Phase.CLOSING) {
-                            fadeOut(animationSpec = tween(BookOpenTiming.HOLD_MILLIS), targetAlpha = 1f)
+                            fadeOut(animationSpec = tween(BookOpenTiming.CLOSE_HOLD_MILLIS), targetAlpha = 1f)
                         } else {
                             ExitTransition.None
                         }
@@ -145,6 +145,7 @@ fun LeafBookRoot(
                         // Closing goes through the book move when there is a shelf cover to fold
                         // back into; otherwise the reader is simply popped.
                         onBack = {
+                            graph.sync.scheduleSync(io.leafbook.core.data.SyncRepository.URGENT_DEBOUNCE_MILLIS)
                             opener.close(bookId, scope) { nav.popBackStack() }
                         },
                         onOpenSettings = { nav.navigate(SETTINGS) },
@@ -211,6 +212,28 @@ fun LeafBookRoot(
         val appSettings = graph.settings.settings.first()
         if (appSettings.autoSyncEnabled && webDav.isConfigured) {
             withContext(Dispatchers.IO) { runCatching { graph.sync.syncNow() } }
+        }
+    }
+
+    // Real-time debounced sync when settings or book list change.
+    LaunchedEffect(Unit) {
+        graph.settings.settings.collect {
+            graph.sync.scheduleSync()
+        }
+    }
+    LaunchedEffect(Unit) {
+        graph.settings.readerConfig.collect {
+            graph.sync.scheduleSync()
+        }
+    }
+    LaunchedEffect(Unit) {
+        graph.settings.ttsConfig.collect {
+            graph.sync.scheduleSync()
+        }
+    }
+    LaunchedEffect(Unit) {
+        graph.books.observeShelf().collect {
+            graph.sync.scheduleSync()
         }
     }
 

@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -30,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import io.leafbook.core.model.Book
@@ -43,6 +45,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -143,6 +146,7 @@ class BookOpenController {
      * Does nothing when the book's shelf place is unknown.
      */
     fun open(bookId: Long, scope: CoroutineScope, navigate: () -> Unit) {
+        if (phase == Phase.OPENING && movedBookId == bookId) return
         val rect = BookOpenOrigin.of(bookId) ?: return
         val target = BookOpenOrigin.bookOf(bookId) ?: return
         moving?.cancel()
@@ -233,27 +237,27 @@ class BookOpenController {
         leaveReader = pop
         left = false
         moving = scope.launch {
-            // 1. Back to the shelf while the reader is still on screen: the shelf is behind
-            //    the page for the whole move, so the swap is never seen.
-            leaveReader?.invoke()
-            left = true
-            // 2. The cover folds shut over the page and the page shrinks back to the shelf at
-            //    the same time: one move, not one move after the other.
-            coroutineScope {
-                launch {
-                    turn.animateTo(0f, tween(BookOpenTiming.CLOSE_TURN_MILLIS, easing = FastOutSlowInEasing))
+            try {
+                // 1. Back to the shelf while the reader is still on screen: the shelf is behind
+                //    the page for the whole move, so the swap is never seen.
+                leaveReader?.invoke()
+                left = true
+                // 2. The cover folds shut over the page and the page shrinks back to the shelf at
+                //    the same time: one move, not one move after the other.
+                coroutineScope {
+                    launch {
+                        turn.animateTo(0f, tween(BookOpenTiming.CLOSE_TURN_MILLIS, easing = FastOutSlowInEasing))
+                    }
+                    launch {
+                        grow.animateTo(0f, tween(BookOpenTiming.CLOSE_GROW_MILLIS, easing = FastOutSlowInEasing))
+                    }
                 }
-                launch {
-                    grow.animateTo(0f, tween(BookOpenTiming.CLOSE_GROW_MILLIS, easing = FastOutSlowInEasing))
+            } finally {
+                if (phase == Phase.CLOSING) {
+                    finish()
+                    movedBookId = null
                 }
             }
-            // 3. The reader stays on screen until the navigation has put the shelf behind it:
-            //    the page must not come back for a moment after it has gone.
-            val hold = BookOpenTiming.HOLD_MILLIS -
-                maxOf(BookOpenTiming.CLOSE_TURN_MILLIS, BookOpenTiming.CLOSE_GROW_MILLIS)
-            if (hold > 0) delay(hold.toLong())
-            finish()
-            movedBookId = null
         }
     }
 
@@ -270,34 +274,33 @@ class BookOpenController {
      */
     fun skip() {
         val scope = moveScope ?: return
-        scope.launch {
-            when (phase) {
-                Phase.OPENING -> {
+        when (phase) {
+            Phase.OPENING -> {
+                moving = scope.launch {
+                    // Cancelled from inside the job that takes over: the move lets go of the
+                    // cover before the job asks for it, and the cover lands where it was going.
                     moving?.cancel()
-                    grow.snapTo(1f)
                     turn.snapTo(1f)
+                    grow.snapTo(1f)
                     finish()
                 }
-                Phase.CLOSING -> {
+            }
+            Phase.CLOSING -> {
+                // The reader leaves for the shelf even when the move is cut short: the
+                // shelf has to be there under the cover that is going back to it.
+                if (!left) {
+                    left = true
+                    leaveReader?.invoke()
+                }
+                moving = scope.launch {
                     moving?.cancel()
-                    // The reader leaves for the shelf even when the move is cut short: the
-                    // shelf has to be there under the cover that is going back to it.
-                    if (!left) {
-                        left = true
-                        leaveReader?.invoke()
-                    }
                     turn.snapTo(0f)
                     grow.snapTo(0f)
-                    // The reader stays on screen until the navigation has put the shelf behind
-                    // it: the page must not come back for a moment after the cover has shut.
-                    moving = scope.launch {
-                        delay(BookOpenTiming.HOLD_MILLIS.toLong())
-                        finish()
-                        movedBookId = null
-                    }
+                    finish()
+                    movedBookId = null
                 }
-                Phase.IDLE -> Unit
             }
+            Phase.IDLE -> Unit
         }
     }
 
@@ -371,7 +374,7 @@ fun BookOpenTransition(
                 // The shadow the raised cover throws on the page, cast from its free edge.
                 val u = turn().coerceIn(0f, 1f)
                 if (u <= 0.001f) return@drawBehind
-                val g = easing(grow())
+                val g = grow().clamp01()
                 val rect = grownRect(from, size, g)
                 val fan = fanOf(rect.width, u)
                 val strength = (fan.shadowStrength).coerceIn(0f, 1f)
@@ -392,19 +395,10 @@ fun BookOpenTransition(
         Box(
             Modifier
                 .fillMaxSize()
-                // Layer 1: the cover's rectangle, moved and scaled from the shelf to the page.
-                .graphicsLayer {
-                    val g = growthAt(from, size, grow())
-                    scaleX = g.scaleX
-                    scaleY = g.scaleY
-                    translationX = g.translationX
-                    translationY = g.translationY
-                    alpha = visibleAlpha(turn())
-                }
                 .drawWithContent {
                     val u = turn().coerceIn(0f, 1f)
                     if (u <= 0.001f) {
-                        // Still shut: the cover is drawn as it is, only moved and scaled.
+                        // Still shut: the cover is drawn as it is, at its exact interpolated rect.
                         drawContent()
                         return@drawWithContent
                     }
@@ -426,7 +420,29 @@ fun BookOpenTransition(
                     )
                 },
         ) {
-            cover()
+            val currentTurn = turn()
+            Box(
+                Modifier
+                    .layout { measurable, constraints ->
+                        val g = grow().clamp01()
+                        val rect = grownRect(from, Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()), g)
+                        val w = rect.width.roundToInt().coerceIn(1, constraints.maxWidth)
+                        val h = rect.height.roundToInt().coerceIn(1, constraints.maxHeight)
+                        val x = rect.left.roundToInt()
+                        val y = rect.top.roundToInt()
+                        val placeable = measurable.measure(
+                            androidx.compose.ui.unit.Constraints.fixed(w, h),
+                        )
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            placeable.placeRelative(x, y)
+                        }
+                    }
+                    .graphicsLayer {
+                        alpha = visibleAlpha(currentTurn)
+                    },
+            ) {
+                cover()
+            }
         }
     }
 }
@@ -488,7 +504,7 @@ internal data class Growth(
  * screen.
  */
 internal fun growthAt(from: Rect, screen: Size, grow: Float): Growth {
-    val g = easing(grow)
+    val g = grow.clamp01()
     return Growth(
         scaleX = lerp(from.width / screen.width, 1f, g),
         scaleY = lerp(from.height / screen.height, 1f, g),
@@ -647,6 +663,7 @@ fun BookOpenOverlay(controller: BookOpenController) {
     val target = controller.book
     val rect = controller.from
     if (controller.phase == BookOpenController.Phase.IDLE || target == null || rect == null) return
+    val densityObj = androidx.compose.ui.platform.LocalDensity.current
     // The cover's picture is the key of the recording: a picture that arrives late is drawn
     // into the layer again.
     val picture = rememberCoverBitmap(target.coverPath)
@@ -676,7 +693,7 @@ fun BookOpenOverlay(controller: BookOpenController) {
                 spine = true,
                 pages = true,
                 label = true,
-                labelHeight = 36.dp,
+                labelHeight = with(densityObj) { rect.height.toDp() } * 0.26f,
             )
         }
     }
@@ -735,11 +752,13 @@ object BookOpenTiming {
     const val CLOSE_GROW_MILLIS = 380
 
     /**
-     * How long the screen underneath a moving one stays on screen.
-     *
-     * The page grows out of the cover's place on the shelf and shrinks back into it, so the
-     * shelf has to be there underneath the whole time. The transition that holds it changes
-     * nothing on screen: it only keeps the old screen from being taken away too early.
+     * How long the screen underneath a moving one stays on screen while opening.
      */
-    const val HOLD_MILLIS = 900
+    const val HOLD_MILLIS = 480
+
+    /**
+     * How long the exiting reader stays on screen while closing, matching the fold duration
+     * so the shelf is immediately interactive once the cover lands.
+     */
+    const val CLOSE_HOLD_MILLIS = 380
 }

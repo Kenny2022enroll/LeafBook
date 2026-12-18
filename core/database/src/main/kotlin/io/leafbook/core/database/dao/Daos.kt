@@ -116,6 +116,9 @@ interface BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE bookId = :bookId ORDER BY chapterIndex, charOffset")
     suspend fun getForBook(bookId: Long): List<BookmarkEntity>
 
+    @Query("SELECT * FROM bookmarks WHERE id = :id")
+    suspend fun getById(id: Long): BookmarkEntity?
+
     @Insert
     suspend fun insert(bookmark: BookmarkEntity): Long
 

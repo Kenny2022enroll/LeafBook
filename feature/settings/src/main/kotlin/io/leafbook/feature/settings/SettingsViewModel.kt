@@ -13,6 +13,7 @@ import io.leafbook.core.model.AppSettings
 import io.leafbook.core.model.ShelfEntry
 import io.leafbook.core.model.ShelfSizes
 import io.leafbook.core.model.WebDavConfig
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -54,6 +55,7 @@ class SettingsViewModel(
     private val busy = MutableStateFlow(Work())
     private val events = Channel<SettingsEvent>(Channel.BUFFERED)
     val eventFlow = events.receiveAsFlow()
+    private var webDavSave: Job? = null
 
     private data class Work(
         val testingWebDav: Boolean = false,
@@ -113,7 +115,21 @@ class SettingsViewModel(
     }
 
     fun updateWebDav(transform: (WebDavConfig) -> WebDavConfig) {
-        viewModelScope.launch { graph.settings.updateWebDavConfig(transform) }
+        // Every keystroke is a write. Each one waits for the one before it, and the last of them
+        // is what a test or a sync waits for, so the server is never asked with half a password.
+        val previous = webDavSave
+        webDavSave = viewModelScope.launch {
+            previous?.join()
+            // The password is sealed by the keystore; on a device where that fails the reader is
+            // told, not left with a password that silently did not save.
+            val saved = runCatching { graph.settings.updateWebDavConfig(transform) }
+            if (saved.isFailure) events.send(SettingsEvent.Message("密码没能加密保存：这台设备的安全存储不可用"))
+        }
+    }
+
+    /** Waits until every change typed into the WebDAV form is in the settings store. */
+    private suspend fun awaitWebDavSave() {
+        webDavSave?.join()
     }
 
     fun updateAi(transform: (AiConfig) -> AiConfig) {
@@ -124,6 +140,7 @@ class SettingsViewModel(
         if (busy.value.testingWebDav) return
         viewModelScope.launch {
             busy.value = busy.value.copy(testingWebDav = true)
+            awaitWebDavSave()
             val config = graph.settings.webDavConfig.first()
             when (val result = graph.sync.testConnection()) {
                 is AppResult.Success -> events.send(SettingsEvent.Message("连接成功，${config.remoteDir} 可以写入"))
@@ -137,6 +154,7 @@ class SettingsViewModel(
         if (busy.value.syncing) return
         viewModelScope.launch {
             busy.value = busy.value.copy(syncing = true)
+            awaitWebDavSave()
             when (val result = graph.sync.syncNow()) {
                 is AppResult.Success -> events.send(SettingsEvent.Message(describe(result.value)))
                 is AppResult.Failure -> events.send(SettingsEvent.Message(result.message ?: "同步失败"))
@@ -148,6 +166,8 @@ class SettingsViewModel(
     private fun describe(outcome: SyncOutcome): String {
         if (!outcome.changedAnything && outcome.errors.isEmpty()) return "已经是最新的"
         val parts = buildList {
+            if (outcome.downloadedBooks > 0) add("下载 ${outcome.downloadedBooks} 本书")
+            if (outcome.uploadedBooks > 0) add("上传 ${outcome.uploadedBooks} 本书")
             if (outcome.downloadedProgress > 0) add("拉取 ${outcome.downloadedProgress} 本进度")
             if (outcome.uploadedProgress > 0) add("上传 ${outcome.uploadedProgress} 本进度")
             if (outcome.mergedMarks > 0) add("合并 ${outcome.mergedMarks} 本书的标记")

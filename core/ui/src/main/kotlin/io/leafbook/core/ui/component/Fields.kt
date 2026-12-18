@@ -26,7 +26,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
@@ -57,6 +60,10 @@ fun LeafTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     focusRequester: FocusRequester? = null,
+    // What the field is, for the system's autofill. null – the default – keeps autofill away from
+    // the field: a form of server addresses and folder names is where a password manager fills a
+    // saved user name into the wrong box. A field that should accept a fill-in says what it is.
+    contentType: ContentType? = null,
 ) {
     val colors = Leaf.colors
     var focused by remember { mutableStateOf(false) }
@@ -68,6 +75,7 @@ fun LeafTextField(
             field = TextFieldValue(value, TextRange(value.length))
         }
     }
+    val fillAs = contentType
     val shape = RoundedCornerShape(Radii.md)
     val outline by animateColorAsState(
         targetValue = when {
@@ -113,6 +121,9 @@ fun LeafTextField(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                        // Written to the properties directly: the field's own parameter has the
+                        // same name as the extension property, and would be the one assigned.
+                        .semantics { if (fillAs != null) set(SemanticsProperties.ContentType, fillAs) }
                         .onFocusChanged { focused = it.isFocused },
                     decorationBox = { inner ->
                         Box {

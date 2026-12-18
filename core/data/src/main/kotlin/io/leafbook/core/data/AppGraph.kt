@@ -8,6 +8,7 @@ import io.leafbook.core.datastore.EntitlementGate
 import io.leafbook.core.datastore.SettingsStore
 import io.leafbook.core.datastore.SettingsStoreFactory
 import io.leafbook.core.model.ProFeature
+import java.io.File
 
 /**
  * Everything the app is made of, wired together once per process.
@@ -82,6 +83,8 @@ class AppGraph internal constructor(
                     highlightDao = database.highlightDao(),
                     bookmarkDao = database.bookmarkDao(),
                     syncStateDao = database.syncStateDao(),
+                    storage = storage,
+                    cacheFile = File(app.filesDir, "sync_cache.json"),
                     clock = clock,
                 ),
                 ai = AiRepository(settings),

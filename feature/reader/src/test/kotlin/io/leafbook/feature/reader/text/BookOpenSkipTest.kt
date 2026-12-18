@@ -88,10 +88,8 @@ class BookOpenSkipTest {
 
         assertEquals(0f, controller.grow.value, 0.001f)
         assertEquals(0f, controller.turn.value, 0.001f)
-        // The reader stays on screen until the navigation has put the shelf behind it: the
-        // page must not come back for a moment after the cover has shut over it.
-        assertEquals(BookOpenController.Phase.CLOSING, controller.phase)
-        compose.mainClock.advanceTimeBy(1000)
+        // The cover has landed and the shelf is there to be touched at once; how long the reader
+        // stays underneath until the navigation has swapped it is the navigation's business.
         assertEquals(BookOpenController.Phase.IDLE, controller.phase)
     }
 }
