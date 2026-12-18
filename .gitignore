@@ -1,6 +1,10 @@
-# Gradle
-.gradle/
-build/
+# Gradle. Only module output directories: the path is anchored because
+# core/parser/src/main/kotlin/.../parser/build/ is a source package.
+/.gradle/
+/build/
+/app/build/
+/core/*/build/
+/feature/*/build/
 !gradle/wrapper/gradle-wrapper.jar
 .kotlin/
 
