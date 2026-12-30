@@ -4,12 +4,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
@@ -58,6 +60,63 @@ fun Modifier.pressClickable(
                 onTap = { currentClick() },
                 onHold = { currentLongClick?.invoke() },
                 onPressStart = { currentPressStart?.invoke() },
+            )
+        }
+}
+
+/**
+ * A press that, once the finger has rested, becomes a drag the reader steers.
+ *
+ * Some things are chosen by sliding the finger onto them: a ring of actions around a book that
+ * was held, for instance. The platform's long press cannot do that - it ends the gesture the
+ * moment the finger has rested, and says nothing about where the finger goes afterwards. This
+ * one measures the hold the way the application measures it, opens the menu while the finger
+ * is still down, and then follows the finger to the place it is released in.
+ *
+ * The places are given in the coordinates of the node the finger is on, so that the caller can
+ * place them in the screen.
+ *
+ * @param onPressStart what the touch itself does, before it is known whether it will be a tap
+ *   or a hold.
+ * @param onTap the finger came up without resting.
+ * @param onHold the finger rested, at the place it rested.
+ * @param onDrag the finger has moved, after the hold.
+ * @param onRelease the finger came up, at the place it came up.
+ */
+@Composable
+fun Modifier.pressHoldDragClickable(
+    enabled: Boolean = true,
+    role: Role? = null,
+    holdTolerance: Dp = 24.dp,
+    onPressStart: () -> Unit = {},
+    onTap: () -> Unit,
+    onHold: (Offset) -> Unit,
+    onDrag: (Offset) -> Unit = {},
+    onRelease: (Offset) -> Unit = {},
+): Modifier {
+    val currentTap by rememberUpdatedState(onTap)
+    val currentHold by rememberUpdatedState(onHold)
+    val currentDrag by rememberUpdatedState(onDrag)
+    val currentRelease by rememberUpdatedState(onRelease)
+    val currentPressStart by rememberUpdatedState(onPressStart)
+    return this
+        .semantics {
+            if (role != null) { this.role = role }
+            if (!enabled) { disabled() }
+            onClick {
+                currentTap()
+                true
+            }
+        }
+        .pointerInput(enabled) {
+            if (!enabled) return@pointerInput
+            detectHoldDragGestures(
+                holdTolerancePx = holdTolerance.toPx(),
+                onPressStart = { currentPressStart() },
+                onTap = { currentTap() },
+                onHold = { currentHold(it) },
+                onDrag = { currentDrag(it) },
+                onRelease = { currentRelease(it) },
             )
         }
 }

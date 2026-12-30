@@ -101,8 +101,8 @@ private class FakeBookDao(private val db: FakeDatabase) : BookDao {
         db.changed()
     }
 
-    override suspend fun setArchived(ids: List<Long>, archived: Boolean) {
-        ids.forEach { id -> db.books[id]?.let { db.books[id] = it.copy(isArchived = archived) } }
+    override suspend fun setArchived(ids: List<Long>, archived: Boolean, archivedAt: Long) {
+        ids.forEach { id -> db.books[id]?.let { db.books[id] = it.copy(isArchived = archived, archivedAt = archivedAt) } }
         db.changed()
     }
 

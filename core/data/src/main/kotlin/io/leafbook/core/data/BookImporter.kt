@@ -10,6 +10,8 @@ import io.leafbook.core.common.time.SystemAppClock
 import io.leafbook.core.database.dao.BookDao
 import io.leafbook.core.database.mapper.toDomain
 import io.leafbook.core.database.mapper.toEntity
+import io.leafbook.core.files.BookStorage
+import io.leafbook.core.files.ImportNames
 import io.leafbook.core.model.Book
 import io.leafbook.core.model.BookFormat
 import io.leafbook.core.parser.BookDocument
@@ -166,7 +168,9 @@ class BookImporter(
                 if (existing.filePath.isNotEmpty() && !File(existing.filePath).isFile) {
                     storage.place(temp, File(existing.filePath))
                 }
-                if (existing.isArchived) bookDao.setArchived(listOf(existing.id), false)
+                // The book is on the shelf again, and the other device is told so: the archive
+                // is shared, and this is the moment it changed.
+                if (existing.isArchived) bookDao.setArchived(listOf(existing.id), false, clock.now())
                 return ImportResult.Duplicate(existing.copy(isArchived = false))
             }
 
@@ -288,21 +292,11 @@ class BookImporter(
 
         private const val COPY_BUFFER_BYTES = 256 * 1024
         private const val TAG = "BookImporter"
-        private val PLAIN_SUFFIX = Regex("^[A-Za-z0-9]{1,8}$")
 
         /** The suffix of [name] when it is plain enough to keep, including the dot; otherwise empty. */
-        internal fun suffixOf(name: String): String {
-            val file = name.substringAfterLast('/')
-            // ".hidden" and "README" have no suffix of their own.
-            if (file.substringBeforeLast('.', "").isEmpty()) return ""
-            val suffix = PathUtils.extensionOf(file)
-            return if (PLAIN_SUFFIX.matches(suffix)) ".$suffix" else ""
-        }
+        internal fun suffixOf(name: String): String = ImportNames.suffixOf(name)
 
         /** Files keep the suffix they came with when it matches their format, and get the format's own otherwise. */
-        internal fun storedSuffix(name: String, format: BookFormat): String {
-            val original = PathUtils.extensionOf(name)
-            return if (original in format.extensions) ".$original" else ".${format.extensions.first()}"
-        }
+        internal fun storedSuffix(name: String, format: BookFormat): String = ImportNames.storedSuffix(name, format)
     }
 }

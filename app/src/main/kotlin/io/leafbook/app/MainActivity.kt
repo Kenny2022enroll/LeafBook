@@ -20,6 +20,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         readIntent(intent)
         val graph = (application as LeafBookApp).graph
+        // The web reader is served by a foreground service, which may only be started while the
+        // app is in front of the reader.
+        (application as LeafBookApp).watchWebServer()
         setContent {
             LeafBookRoot(
                 graph = graph,

@@ -1,4 +1,4 @@
-package io.leafbook.core.data
+package io.leafbook.core.model
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -14,6 +14,11 @@ dependencies {
     api(projects.core.parser)
     api(projects.core.model)
     api(projects.core.common)
+    implementation(projects.core.files)
+    // The sync format and the merge rules: shared with every client that writes them.
+    api(projects.core.sync)
+    // The web reader the phone serves to the other devices in the network.
+    api(projects.core.web)
 
     api(projects.core.network)
     implementation(libs.androidx.core.ktx)

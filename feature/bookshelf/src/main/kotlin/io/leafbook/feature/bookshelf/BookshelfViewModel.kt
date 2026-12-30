@@ -9,8 +9,8 @@ import io.leafbook.core.common.log.AppLog
 import io.leafbook.core.data.AppGraph
 import io.leafbook.core.data.ImportBatchProgress
 import io.leafbook.core.data.ImportResult
-import io.leafbook.core.data.ShelfGroups
-import io.leafbook.core.data.ShelfOrder
+import io.leafbook.core.model.ShelfGroups
+import io.leafbook.core.model.ShelfOrder
 import io.leafbook.core.data.UriImportSource
 import io.leafbook.core.data.describe
 import io.leafbook.core.model.BookGroup
@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -45,8 +46,8 @@ data class BookshelfUiState(
     val importing: ImportBatchProgress? = null,
     val loading: Boolean = true,
     val archived: List<ShelfEntry> = emptyList(),
-    /** Days in a row the reader has read for; it is written on the ledger at the end of the shelf. */
-    val streak: Int = 0,
+    /** The order the reader has arranged the shelf in by hand; empty while it is sorted. */
+    val manualOrder: List<Long> = emptyList(),
 ) {
     val selecting: Boolean get() = selection.isNotEmpty()
 
@@ -91,7 +92,6 @@ class BookshelfViewModel(
         importing,
         loading,
         graph.books.observeArchived(),
-        graph.stats.observeOverview(),
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val shelf = values[0] as List<ShelfEntry>
@@ -107,7 +107,6 @@ class BookshelfViewModel(
         val isLoading = values[7] as Boolean
         @Suppress("UNCHECKED_CAST")
         val archived = values[8] as List<ShelfEntry>
-        val streak = (values[9] as io.leafbook.core.data.ReadingOverview).currentStreak
 
         val inGroup = ShelfOrder.filter(shelf, settings.selectedGroupId, membership)
         val searched = if (search.isBlank()) {
@@ -118,8 +117,9 @@ class BookshelfViewModel(
                     entry.book.author.contains(search, ignoreCase = true)
             }
         }
+        val sorted = ShelfOrder.sort(searched, settings.sort)
         BookshelfUiState(
-            books = ShelfOrder.sort(searched, settings.sort),
+            books = ShelfOrder.applyManual(sorted, settings.shelfOrder),
             groups = groups,
             selectedGroup = settings.selectedGroupId,
             query = search,
@@ -130,7 +130,7 @@ class BookshelfViewModel(
             importing = progress,
             loading = isLoading,
             archived = archived.sortedBy { it.book.title },
-            streak = streak,
+            manualOrder = settings.shelfOrder,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BookshelfUiState())
 
@@ -202,11 +202,10 @@ class BookshelfViewModel(
     }
 
     /**
-     * Opens a book from the archive dialog; when the reader is selecting, a tap marks it instead
-     * so the dialog's "take back" action can reach the archived copy.
+     * Opens a book that is in the archive: it is read where it lies, and stays in the box.
      */
     fun openArchived(entry: ShelfEntry) {
-        if (state.value.selecting) toggleSelection(entry.book.id) else open(entry)
+        viewModelScope.launch { events.send(BookshelfEvent.OpenBook(entry.book.id)) }
     }
 
     fun selectAll() {
@@ -215,6 +214,20 @@ class BookshelfViewModel(
 
     fun clearSelection() {
         selection.value = emptySet()
+    }
+
+    /**
+     * Puts one book away in the archive.
+     *
+     * This is the box at the end of the shelf's way: the book is carried to the box and put
+     * down in it, without the shelf going into the mode where many books are chosen.
+     */
+    fun archiveBook(bookId: Long) {
+        viewModelScope.launch {
+            val book = graph.books.getBook(bookId) ?: return@launch
+            graph.books.setArchived(listOf(bookId), true)
+            events.send(BookshelfEvent.Message("《${book.title}》已放进归档"))
+        }
     }
 
     fun deleteSelected() {
@@ -227,14 +240,35 @@ class BookshelfViewModel(
         }
     }
 
-    fun archiveSelected(archived: Boolean) {
-        val ids = selection.value.toList()
-        if (ids.isEmpty()) return
+    /**
+     * Takes books out of the archive and back onto the shelf.
+     *
+     * The archive is a box on the shelf: a book goes in when it is put down in it, and comes
+     * back out when it is taken out of it again.
+     */
+    fun restoreArchived(bookIds: List<Long>) {
+        if (bookIds.isEmpty()) return
         viewModelScope.launch {
-            graph.books.setArchived(ids, archived)
-            selection.value = emptySet()
-            events.send(BookshelfEvent.Message(if (archived) "已放进归档" else "已从归档取回"))
+            val books = graph.books.observeArchived().first().filter { it.book.id in bookIds }
+            graph.books.setArchived(bookIds, false)
+            events.send(
+                BookshelfEvent.Message(
+                    if (books.size == 1) "《${books.first().book.title}》已取回归架"
+                    else "已取回 ${books.size} 本书",
+                ),
+            )
         }
+    }
+
+    /**
+     * Adds books to the ones already chosen.
+     *
+     * A book that is held down gathers the books the other finger touches, so that a shelf
+     * can be tidied up with both hands.
+     */
+    fun addToSelection(bookIds: Collection<Long>) {
+        if (bookIds.isEmpty()) return
+        selection.value = selection.value + bookIds
     }
 
     fun addSelectedToGroup(groupId: Long) {
@@ -273,13 +307,45 @@ class BookshelfViewModel(
         viewModelScope.launch { graph.settings.updateSettings { it.copy(selectedGroupId = groupId) } }
     }
 
+    /**
+     * Sorts the shelf by a field, and lets go of the order the reader made by hand.
+     *
+     * The two cannot both stand: the shelf is either sorted or arranged, and choosing a
+     * sorting is the way back to the sorted shelf.
+     */
     fun setSortField(sort: BookSort) {
-        viewModelScope.launch { graph.settings.updateSettings { it.copy(sort = sort) } }
+        viewModelScope.launch { graph.settings.updateSettings { it.copy(sort = sort, shelfOrder = emptyList()) } }
     }
 
     fun toggleSortDirection() {
         viewModelScope.launch {
-            graph.settings.updateSettings { settings -> settings.copy(sort = settings.sort.copy(ascending = !settings.sort.ascending)) }
+            graph.settings.updateSettings { settings ->
+                settings.copy(sort = settings.sort.copy(ascending = !settings.sort.ascending), shelfOrder = emptyList())
+            }
+        }
+    }
+
+    /**
+     * Puts a book down in a new place on the shelf.
+     *
+     * The order the reader has made by hand is kept until a sorting is chosen again; the
+     * books that are not on show keep the places they had.
+     */
+    fun reorder(bookId: Long, dropIndex: Int) {
+        viewModelScope.launch {
+            val settings = graph.settings.settings.first()
+            val shelf = graph.books.observeShelf().first()
+            val visible = state.value.books.map { it.book.id }
+            if (bookId !in visible) return@launch
+            val base = if (settings.shelfOrder.isNotEmpty()) {
+                settings.shelfOrder
+            } else {
+                ShelfOrder.sort(shelf, settings.sort).map { it.book.id }
+            }
+            val placed = ShelfOrder.placeBook(base, visible, bookId, dropIndex)
+            // The books that are no longer on the shelf are let go of.
+            val onShelf = shelf.mapTo(HashSet()) { it.book.id }
+            graph.settings.updateSettings { it.copy(shelfOrder = placed.filter { id -> id in onShelf }) }
         }
     }
 

@@ -1,5 +1,10 @@
 package io.leafbook.feature.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -35,6 +40,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.runtime.Composable
@@ -59,6 +65,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -69,6 +76,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.leafbook.core.data.AppGraph
+import io.leafbook.core.sync.SyncStatus
 import io.leafbook.core.model.Book
 import io.leafbook.core.model.BookFormat
 import io.leafbook.core.model.ShelfEntry
@@ -94,6 +102,8 @@ import io.leafbook.core.ui.component.SwitchRow
 import io.leafbook.core.ui.component.Tag
 import io.leafbook.core.ui.component.pressable
 import io.leafbook.core.ui.component.shelfPlank
+import io.leafbook.core.ui.text.Formats
+import io.leafbook.core.ui.text.systemLanguage
 import io.leafbook.core.ui.theme.Leaf
 import io.leafbook.core.ui.theme.Spacing
 import io.leafbook.core.ui.theme.Widths
@@ -124,6 +134,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     var syncExpanded by remember { mutableStateOf(false) }
+    var webExpanded by remember { mutableStateOf(false) }
     var aiExpanded by remember { mutableStateOf(false) }
     var aboutExpanded by remember { mutableStateOf(false) }
     // The shelf follows the screen, and so does the picture of it: turn the device, or fold it
@@ -134,6 +145,12 @@ fun SettingsScreen(
         widthDp = LocalConfiguration.current.screenWidthDp.toFloat(),
     )
     val version = state.versionName.ifBlank { "0.1.0" }
+    // The address of the web reader is in the notification bar; without the permission to
+    // post notifications it is not, so it is asked for when the reader turns the server on.
+    val context = LocalContext.current
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
 
     LeafScaffold(
         topBar = {
@@ -209,7 +226,7 @@ fun SettingsScreen(
                         LeafText(
                             text = when {
                                 !syncConfigured -> "进度与笔记同步到自己的服务器"
-                                state.settings.autoSyncEnabled -> "打开应用时自动同步"
+                                state.settings.autoSyncEnabled -> "打开应用及改动后自动同步"
                                 else -> "自动同步未开"
                             },
                             style = Leaf.type.bodySmall,
@@ -231,6 +248,9 @@ fun SettingsScreen(
                         color = Leaf.colors.inkMuted,
                         modifier = Modifier.padding(horizontal = Spacing.l, vertical = Spacing.s),
                     )
+                    // How the last automatic sync stood. Automatic syncing happens where
+                    // nobody is looking, so this is the one thing that says it happened.
+                    SyncStatusLine(state.syncStatus)
                     Field(
                         label = "服务器地址",
                         value = state.webDav.url,
@@ -275,6 +295,20 @@ fun SettingsScreen(
                         onCheckedChange = { on -> viewModel.updateWebDav { it.copy(syncBooks = on) } },
                     )
                     SwitchRow(
+                        title = "云同步格式兼容",
+                        subtitle = "多写一份别的软件认识的东西：每本书的元数据、封面副本和一份书库目录",
+                        checked = state.webDav.compatFormat,
+                        onCheckedChange = { on -> viewModel.setCompatFormat(on) },
+                    )
+                    LeafText(
+                        text = "打开后，同步目录里会多出一个 library 文件夹：里面是每本书的 OPF 元数据和封面副本，" +
+                            "还有一份 opds.xml 书库目录，支持 OPDS 的阅读器可以直接浏览。书本体仍然在 books 文件夹里" +
+                            "（开着「同步书本原件与封面」时才有），不会多传一份；进度文件里也会多写一个别的阅读器认得的书名标识。",
+                        style = Leaf.type.labelSmall,
+                        color = Leaf.colors.inkFaint,
+                        modifier = Modifier.padding(horizontal = Spacing.l, vertical = Spacing.xs),
+                    )
+                    SwitchRow(
                         title = "实时无感同步",
                         subtitle = "打开应用及阅读、笔记、书签、设置变更后自动合并增量同步",
                         checked = state.settings.autoSyncEnabled,
@@ -298,6 +332,89 @@ fun SettingsScreen(
                             text = "立即同步",
                             onClick = viewModel::syncNow,
                             enabled = !state.syncing,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                // ---- web reader -----------------------------------------------------------------
+                Drawer(
+                    icon = Icons.Outlined.Language,
+                    title = "网页版",
+                    expanded = webExpanded,
+                    onToggle = { webExpanded = !webExpanded },
+                    summary = {
+                        StatusTag(set = state.settings.webServerEnabled, setLabel = "已开启", unsetLabel = "已关闭")
+                        Spacer(Modifier.width(Spacing.s))
+                        LeafText(
+                            text = when {
+                                state.webServer.running -> state.webServer.address
+                                else -> "同一网络里的设备可以用浏览器读书"
+                            },
+                            style = Leaf.type.bodySmall,
+                            color = Leaf.colors.inkMuted,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+) {
+                    LeafText(
+                        text = "手机变成一个小服务器：同一个 Wi-Fi 下的平板、电脑和手机，用浏览器打开上面的地址就能读手机上的书。" +
+                            "读到哪里、划了哪些线，都会写回手机；手机锁屏以后也照样能读。",
+                        style = Leaf.type.bodySmall,
+                        color = Leaf.colors.inkMuted,
+                        modifier = Modifier.padding(horizontal = Spacing.l, vertical = Spacing.s),
+                    )
+                    SwitchRow(
+                        title = "在局域网里开网页版",
+                        subtitle = "关掉之后，别的设备再打开这个地址就进不来了",
+                        checked = state.settings.webServerEnabled,
+                        onCheckedChange = { on ->
+                            if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                                PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            viewModel.setWebServerEnabled(on)
+                        },
+                    )
+                    if (state.webServer.running) {
+                        LeafText(
+                            text = state.webServer.address,
+                            style = Leaf.type.title,
+                            color = Leaf.colors.ink,
+                            modifier = Modifier.padding(horizontal = Spacing.l, vertical = Spacing.xs),
+                        )
+                    }
+                    if (state.webServer.problem.isNotEmpty()) {
+                        LeafText(
+                            text = state.webServer.problem,
+                            style = Leaf.type.bodySmall,
+                            color = Leaf.colors.ember,
+                            modifier = Modifier.padding(horizontal = Spacing.l, vertical = Spacing.xs),
+                        )
+                    }
+                    SecretField(
+                        label = "配对码（可以留空）",
+                        value = state.pairingCode,
+                        onValueChange = { value -> viewModel.setPairingCode(value) },
+                    )
+                    LeafText(
+                        text = "填了配对码，别的设备要先输入这个码才能读书；留空的话，同一网络里谁都能打开。",
+                        style = Leaf.type.labelSmall,
+                        color = Leaf.colors.inkFaint,
+                        modifier = Modifier.padding(horizontal = Spacing.l, vertical = Spacing.xs),
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = Spacing.l, vertical = Spacing.s),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+                    ) {
+                        LeafButton(
+                            text = "换一个配对码",
+                            onClick = viewModel::newPairingCode,
+                            style = LeafButtonStyle.Outline,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -451,6 +568,35 @@ private val SAMPLE_SHELF = listOf(
             totalChars = 60_000L * (index + 1),
         ),
         progress = null,
+    )
+}
+
+/**
+ * How the last sync stood.
+ *
+ * The automatic sync runs where nobody is watching it, so the reader is told what it did:
+ * when it last ran, what it said, and - when the server refused - why.
+ */
+@Composable
+private fun SyncStatusLine(status: SyncStatus) {
+    val colors = Leaf.colors
+    val language = systemLanguage()
+    val now = System.currentTimeMillis()
+    val text = when (status) {
+        is SyncStatus.Idle -> "还没有同步过"
+        is SyncStatus.Syncing -> "正在同步…"
+        is SyncStatus.Synced -> {
+            val ago = Formats.relativeTime(status.at, now, language)
+            if (ago.isBlank()) "已经同步过了" else "上次同步：$ago"
+        }
+        is SyncStatus.Cooldown -> status.reason
+        is SyncStatus.Error -> status.message
+    }
+    LeafText(
+        text = text,
+        style = Leaf.type.labelSmall,
+        color = if (status is SyncStatus.Error) colors.ember else colors.inkFaint,
+        modifier = Modifier.padding(horizontal = Spacing.l, vertical = Spacing.xs),
     )
 }
 

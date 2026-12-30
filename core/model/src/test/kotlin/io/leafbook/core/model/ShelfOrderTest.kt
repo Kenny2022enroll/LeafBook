@@ -1,11 +1,5 @@
-package io.leafbook.core.data
+package io.leafbook.core.model
 
-import io.leafbook.core.model.Book
-import io.leafbook.core.model.BookFormat
-import io.leafbook.core.model.BookSort
-import io.leafbook.core.model.BookSortField
-import io.leafbook.core.model.ReadingProgress
-import io.leafbook.core.model.ShelfEntry
 import java.text.Collator
 import java.util.Locale
 import kotlin.test.Test
@@ -85,6 +79,45 @@ class ShelfOrderTest {
         assertEquals(listOf(2L, 1L), sorted.map { it.book.id })
         assertEquals(listOf(2L, 1L), entries.map { it.book.id })
         assertEquals(sorted.map { it.book.id }, ShelfOrder.sort(sorted, BookSort(BookSortField.LAST_READ, false), root).map { it.book.id })
+    }
+
+    @Test
+    fun theOrderTheReaderMadeByHandWinsOverAnySorting() {
+        val entries = listOf(entry(1, "甲"), entry(2, "乙"), entry(3, "丙"))
+
+        val arranged = ShelfOrder.applyManual(entries, listOf(3L, 1L, 2L))
+
+        assertEquals(listOf("丙", "甲", "乙"), arranged.map { it.book.title })
+    }
+
+    @Test
+    fun booksThatWereNotPutDownByHandKeepTheirPlaces() {
+        val entries = listOf(entry(1, "甲"), entry(2, "乙"), entry(3, "丙"))
+
+        val arranged = ShelfOrder.applyManual(entries, listOf(3L))
+
+        assertEquals(listOf("丙", "甲", "乙"), arranged.map { it.book.title })
+    }
+
+    @Test
+    fun aBookIsPutDownWhereTheFingerLetItGo() {
+        val shelf = listOf(1L, 2L, 3L, 4L)
+
+        // The first book is carried and put down between the third and the fourth.
+        assertEquals(listOf(2L, 3L, 1L, 4L), ShelfOrder.placeBook(shelf, shelf, 1L, 2))
+        // Put down at the end of the shelf.
+        assertEquals(listOf(2L, 3L, 4L, 1L), ShelfOrder.placeBook(shelf, shelf, 1L, 3))
+        // Put down at the front of the shelf.
+        assertEquals(listOf(4L, 1L, 2L, 3L), ShelfOrder.placeBook(shelf, shelf, 4L, 0))
+    }
+
+    @Test
+    fun theBooksThatAreNotOnShowKeepTheirPlaces() {
+        val shelf = listOf(1L, 2L, 3L, 4L)
+
+        // The shelf shows only the second and the fourth book, and the first is put down
+        // before the fourth.
+        assertEquals(listOf(2L, 3L, 1L, 4L), ShelfOrder.placeBook(shelf, listOf(2L, 4L), 1L, 1))
     }
 
     @Test

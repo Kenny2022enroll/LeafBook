@@ -98,6 +98,74 @@ class AnnotationRepository(
         return bookmark.copy(id = id)
     }
 
+    /**
+     * Writes the marks of a book as they are after two sides have been put together.
+     *
+     * A mark that is still there keeps its row; one that is gone is removed; one that
+     * changed is written over. A highlight keeps its row, so that whatever else points at
+     * it still points at the right one.
+     */
+    suspend fun applyMarks(bookId: Long, highlights: List<Highlight>, bookmarks: List<Bookmark>) {
+        val storedHighlights = highlightDao.getForBook(bookId)
+        val storedBookmarks = bookmarkDao.getForBook(bookId)
+
+        val byRange = storedHighlights.associateBy { rangeKey(it.chapterIndex, it.startChar, it.endChar) }
+        val kept = HashSet<Long>()
+        for (highlight in highlights) {
+            val stored = byRange[rangeKey(highlight.chapterIndex, highlight.startChar, highlight.endChar)]
+            if (stored == null) {
+                highlightDao.insert(highlight.copy(id = 0, bookId = bookId).toEntity())
+                continue
+            }
+            kept += stored.id
+            val changed = stored.text != highlight.text ||
+                stored.note != highlight.note ||
+                stored.color != highlight.color.name ||
+                stored.style != highlight.style.name
+            if (changed) {
+                highlightDao.update(
+                    stored.copy(
+                        text = highlight.text,
+                        note = highlight.note,
+                        color = highlight.color.name,
+                        style = highlight.style.name,
+                        updatedAt = highlight.updatedAt,
+                    ),
+                )
+            }
+        }
+        highlightDao.deleteByIds(storedHighlights.filter { it.id !in kept }.map { it.id })
+
+        val byPlace = storedBookmarks.associateBy { placeKey(it.chapterIndex, it.charOffset) }
+        val keptPlaces = HashSet<Long>()
+        for (bookmark in bookmarks) {
+            val stored = byPlace[placeKey(bookmark.chapterIndex, bookmark.charOffset)]
+            if (stored == null) {
+                bookmarkDao.insert(bookmark.copy(id = 0, bookId = bookId).toEntity())
+                continue
+            }
+            keptPlaces += stored.id
+            val changed = stored.chapterTitle != bookmark.chapterTitle || stored.excerpt != bookmark.excerpt
+            if (changed) {
+                // A bookmark has no way of being written over in place, so the old row makes
+                // way for the new one.
+                bookmarkDao.deleteById(stored.id)
+                bookmarkDao.insert(bookmark.copy(id = 0, bookId = bookId).toEntity())
+            }
+        }
+        storedBookmarks.filter { it.id !in keptPlaces }.forEach { bookmarkDao.deleteById(it.id) }
+
+        syncStateDao.mark(bookId, annotations = true)
+    }
+
+    /** What makes two highlights the same highlight: where they are. */
+    private fun rangeKey(chapterIndex: Int, startChar: Int, endChar: Int): String =
+        chapterIndex.toString() + ":" + startChar + ":" + endChar
+
+    /** What makes two bookmarks the same bookmark: where they are. */
+    private fun placeKey(chapterIndex: Int, charOffset: Int): Long =
+        (chapterIndex.toLong() shl 32) or (charOffset.toLong() and 0xFFFFFFFFL)
+
     suspend fun deleteBookmark(bookmarkId: Long) {
         val existing = bookmarkDao.getById(bookmarkId) ?: return
         bookmarkDao.deleteById(bookmarkId)

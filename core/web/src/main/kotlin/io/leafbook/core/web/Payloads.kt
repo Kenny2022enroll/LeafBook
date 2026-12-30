@@ -1,0 +1,127 @@
+package io.leafbook.core.web
+
+import io.leafbook.core.model.Bookmark
+import io.leafbook.core.model.Highlight
+import kotlinx.serialization.Serializable
+
+/** The shelf, as the browser wants it. */
+@Serializable
+data class LibraryPayload(val source: String, val books: List<BookSummary> = emptyList())
+
+/** One book on the shelf. */
+@Serializable
+data class BookSummary(
+    val hash: String,
+    val title: String,
+    val author: String = "",
+    val format: String = "",
+    val sizeBytes: Long = 0,
+    val chapterCount: Int = 0,
+    val hasCover: Boolean = false,
+    val progress: Float = 0f,
+    val isFinished: Boolean = false,
+)
+
+/** A book that has been opened. */
+@Serializable
+data class BookPayload(
+    val hash: String,
+    val title: String,
+    val author: String = "",
+    val format: String = "",
+    val chapterCount: Int = 0,
+    val chapters: List<ChapterSummary> = emptyList(),
+    val toc: List<TocEntryPayload> = emptyList(),
+    val themes: List<ThemePayload> = emptyList(),
+)
+
+/** One chapter, named. */
+@Serializable
+data class ChapterSummary(val index: Int, val title: String = "", val charCount: Int = 0)
+
+/** One line of the table of contents. */
+@Serializable
+data class TocEntryPayload(val title: String, val chapterIndex: Int, val charOffset: Int = 0, val level: Int = 0)
+
+/** One paper theme, in the colours of the app. */
+@Serializable
+data class ThemePayload(
+    val id: String,
+    val background: String,
+    val text: String,
+    val secondary: String,
+    val isDark: Boolean = false,
+)
+
+/** One chapter, with its paragraphs. */
+@Serializable
+data class ChapterPayload(
+    val index: Int,
+    val title: String = "",
+    val charCount: Int = 0,
+    val blocks: List<BlockPayload> = emptyList(),
+)
+
+/** One paragraph, an image or a scene break. */
+@Serializable
+data class BlockPayload(
+    val type: String,
+    val text: String = "",
+    /** Where this paragraph begins in the text of the chapter. */
+    val offset: Int = 0,
+    val style: String = "BODY",
+    val spans: List<SpanPayload> = emptyList(),
+    val src: String = "",
+    val alt: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
+/** One piece of a paragraph: bold, italic, a link, a note. */
+@Serializable
+data class SpanPayload(
+    val start: Int,
+    val end: Int,
+    val styles: List<String> = emptyList(),
+    val link: String? = null,
+    val note: String? = null,
+)
+
+/** Where the reader stopped. */
+@Serializable
+data class ProgressPayload(
+    val chapterIndex: Int = 0,
+    val charOffset: Int = 0,
+    val percent: Float = 0f,
+    val updatedAt: Long = 0,
+    val isFinished: Boolean = false,
+)
+
+/** The position the browser reports. */
+@Serializable
+data class ProgressRequest(
+    val chapterIndex: Int = 0,
+    val charOffset: Int = 0,
+    val percent: Float = 0f,
+    val isFinished: Boolean = false,
+)
+
+/** The marks of a book. */
+@Serializable
+data class MarksPayload(
+    val highlights: List<Highlight> = emptyList(),
+    val bookmarks: List<Bookmark> = emptyList(),
+    val updatedAt: Long = 0,
+)
+
+/** The marks the browser reports, with the moment the list it started from was written. */
+@Serializable
+data class MarksRequest(
+    val highlights: List<Highlight> = emptyList(),
+    val bookmarks: List<Bookmark> = emptyList(),
+    val basedOn: Long = 0,
+)
+
+/** Something went wrong. */
+@Serializable
+data class ErrorPayload(val error: String)

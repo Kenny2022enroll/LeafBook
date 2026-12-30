@@ -221,6 +221,92 @@ suspend fun PointerInputScope.detectPressGestures(
 }
 
 /**
+ * A press that becomes a drag once the finger has rested.
+ *
+ * The hold is measured the way [detectPressGestures] measures it - by the clock of the
+ * application and not by the device - so that a screen whose touch layer cannot report a hold
+ * still offers one. What this adds is the finger's road after the hold: where it goes while
+ * it is down, and where it stops when it comes up. A menu that is chosen by sliding the finger
+ * onto it needs to know both, and the platform's own long press reports neither.
+ *
+ * The finger that rests is told about the hold at once, so that the menu can open while the
+ * finger is still down; the place it is released in is told last, so that the menu can ask
+ * what was chosen.
+ *
+ * @param holdMillis how long the finger must rest.
+ * @param holdTolerancePx how far the finger may travel and still be a hold.
+ * @param onPressStart the finger has landed.
+ * @param onTap the finger came up before it had rested.
+ * @param onHold the finger rested, at the place it rested.
+ * @param onDrag the finger has moved, after the hold.
+ * @param onRelease the finger came up, at the place it came up.
+ */
+suspend fun PointerInputScope.detectHoldDragGestures(
+    holdMillis: Long = PressRule.HOLD_MILLIS,
+    tapSlopPx: Float = viewConfiguration.touchSlop,
+    holdTolerancePx: Float,
+    onPressStart: (Offset) -> Unit = {},
+    onTap: (Offset) -> Unit,
+    onHold: (Offset) -> Unit,
+    onDrag: (Offset) -> Unit = {},
+    onRelease: (Offset) -> Unit = {},
+) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        down.consume()
+        onPressStart(down.position)
+        when (val first = awaitHoldOrUp(down, holdMillis, tapSlopPx, holdTolerancePx)) {
+            is HoldOrUp.Hold -> {
+                onHold(down.position)
+                followUntilUp(down.id, down.position, onDrag, onRelease)
+            }
+
+            is HoldOrUp.Up -> when (PressRule.kind(first.heldMillis, holdMillis)) {
+                PressKind.HOLD -> {
+                    // The finger rested, and the touch layer said so only when it let go.
+                    onHold(down.position)
+                    onRelease(first.change.position)
+                }
+
+                PressKind.ABANDONED -> {}
+
+                PressKind.TAP -> if (!first.travelled) onTap(first.change.position)
+            }
+
+            HoldOrUp.Abandoned -> Unit
+        }
+    }
+}
+
+/**
+ * Follows the finger until it comes up, saying where it goes and where it stops.
+ *
+ * The events are taken away as they come, so that the page under the finger does not scroll
+ * away while the finger is choosing. The end is announced on every road out of it: a finger
+ * that leaves the screen without an up event still ends the drag.
+ */
+private suspend fun AwaitPointerEventScope.followUntilUp(
+    pointerId: androidx.compose.ui.input.pointer.PointerId,
+    start: Offset,
+    onDrag: (Offset) -> Unit,
+    onRelease: (Offset) -> Unit,
+) {
+    var last = start
+    try {
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+            last = change.position
+            if (!change.pressed) break
+            change.consume()
+            onDrag(change.position)
+        }
+    } finally {
+        onRelease(last)
+    }
+}
+
+/**
  * Waits for a hold and then follows the finger.
  *
  * This is the gesture that extends a selection: the finger rests on the page, and then walks,

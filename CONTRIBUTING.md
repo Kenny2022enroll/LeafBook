@@ -16,6 +16,14 @@ export JAVA_HOME=/path/to/jdk-21
 ./gradlew testDebugUnitTest :core:model:test :core:parser:test :core:layout:test :core:network:test
 ```
 
+纯 JVM 的模块（只需要 JDK 21，不需要 Android SDK）：
+
+```bash
+./gradlew :core:sync:test       # 同步格式与合并规则
+./gradlew :core:files:test      # 书与封面的存放规则
+./gradlew :core:web:testDebugUnitTest   # 网页版的协议与服务器
+```
+
 ## 代码位置
 
 - 解析器：`core/parser`（纯 JVM）。新增格式请实现 `BookDocument`，并在
@@ -24,6 +32,12 @@ export JAVA_HOME=/path/to/jdk-21
 - 数据：`core/data`。导入、进度、标注、统计、同步、AI 都在这里；界面不直接碰 DAO。
 - 网络：`core/network`。不得记录请求头/请求体（含密码、密钥、书内容）。
 - 界面：`feature/*`，彼此不得依赖；共享组件放 `core/ui`。`app` 只做导航与进程级装配。
+- 网页版：`core/web`。手机在局域网里当一个小服务器（`WebServerService`），别的设备用浏览器读。
+  协议与传输是分开的：回答在 `WebApi.kt`，服务器在 `HttpServer.kt`；书的来处是手机自己的
+  架子（`core/data` 的 `PhoneBookSource`），浏览器写的进度与划线直接落进手机自己的数据库。
+- 同步格式：`core/sync`（纯 JVM）。文档格式、文件名、合并规则与请求配额的记忆都在这里，
+  手机与别的设备共用同一份；改同步规则请同时看 `core/data/SyncRepository.kt` 与
+  `core/web/WebApi.kt`，两边的行为必须一样。
 - 文案：界面目前以中文为主，英文按模块逐步补齐；新增用户可见字符串请同时考虑英文长度。
 
 ## 注释与命名
@@ -48,6 +62,7 @@ export JAVA_HOME=/path/to/jdk-21
 - [ ] 新增依赖说明理由，并确认 Apache-2.0/ MIT 等与 AGPL 兼容
 - [ ] 用户可见行为变化写进 PR 描述；破坏性改动更新 `docs/roadmap.md`
 - [ ] 如果改了排版/分页，附一张前后对比截图或一组位置断言
+- [ ] 新增或删除了功能时，已按 [理念与取舍](docs/principles.md) 过一遍三道关，并在 `docs/decisions/` 留了记录
 
 ## 提交信息
 
@@ -64,4 +79,5 @@ overwritten. Reload the row before clearing each flag.
 ## 讨论
 
 - 大改动先开 issue：说明使用场景、备选方案、对数据格式的影响。
+- 加功能或删功能，先按 [理念与取舍](docs/principles.md) 的三道关过一遍，在 `docs/decisions/` 留一条记录；维护者拍板才算数。
 - 安全相关问题请不要公开细节，先私下联系维护者。

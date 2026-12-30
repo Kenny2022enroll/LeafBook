@@ -2,9 +2,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Reading is local. The only network use is a WebDAV server or an AI endpoint the reader
-         configures; there is no service, no wake lock and no analytics. -->
+    <!-- Reading is local. The network is used for the web reader the phone serves to the
+         other devices in the same network, and for a WebDAV server or an AI endpoint the reader
+         configures; there is no service of ours, no analytics. -->
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- The web reader keeps serving while the phone is doing something else, so it needs to be
+         a service in the foreground and the phone has to stay awake for it. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".LeafBookApp"
@@ -46,5 +54,10 @@
                 <data android:mimeType="text/markdown" />
             </intent-filter>
         </activity>
+        <!-- The web reader the phone serves to the other devices in the same network. -->
+        <service
+            android:name=".WebServerService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

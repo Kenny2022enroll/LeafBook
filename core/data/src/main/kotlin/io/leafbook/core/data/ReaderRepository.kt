@@ -11,7 +11,9 @@ import io.leafbook.core.database.dao.ReadingLogDao
 import io.leafbook.core.database.dao.SyncStateDao
 import io.leafbook.core.database.mapper.toDomain
 import io.leafbook.core.database.mapper.toEntity
+import io.leafbook.core.files.BookStorage
 import io.leafbook.core.model.Book
+import io.leafbook.core.model.BookMeasure
 import io.leafbook.core.model.ReadingProgress
 import io.leafbook.core.model.TextLocation
 import io.leafbook.core.parser.ParseException
@@ -150,6 +152,34 @@ class ReaderRepository(
     /** Forgets where the user stopped, so that the book opens at its beginning again. */
     suspend fun restart(bookId: Long) {
         progressDao.deleteForBooks(listOf(bookId))
+        syncStateDao.mark(bookId, progress = true)
+    }
+
+    /**
+     * Saves a position that came from somewhere else - the web reader on the same network.
+     *
+     * The position is written like one of the reader's own, so that the next sync carries it
+     * to the other devices and the shelf shows the book where it was left.
+     */
+    suspend fun saveProgress(
+        bookId: Long,
+        chapterIndex: Int,
+        charOffset: Int,
+        percent: Float,
+        isFinished: Boolean,
+    ) {
+        val now = clock.now()
+        progressDao.upsert(
+            ReadingProgress(
+                bookId = bookId,
+                chapterIndex = chapterIndex,
+                charOffset = charOffset,
+                percent = percent.coerceIn(0f, 1f),
+                updatedAt = now,
+                isFinished = isFinished,
+            ).toEntity(),
+        )
+        bookDao.touchLastRead(bookId, now)
         syncStateDao.mark(bookId, progress = true)
     }
 

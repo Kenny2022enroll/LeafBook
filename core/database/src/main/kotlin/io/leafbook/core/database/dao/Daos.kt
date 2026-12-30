@@ -49,8 +49,8 @@ interface BookDao {
     @Query("UPDATE books SET lastReadAt = :time WHERE id = :id")
     suspend fun touchLastRead(id: Long, time: Long)
 
-    @Query("UPDATE books SET isArchived = :archived WHERE id IN (:ids)")
-    suspend fun setArchived(ids: List<Long>, archived: Boolean)
+    @Query("UPDATE books SET isArchived = :archived, archivedAt = :archivedAt WHERE id IN (:ids)")
+    suspend fun setArchived(ids: List<Long>, archived: Boolean, archivedAt: Long)
 
     @Query("DELETE FROM books WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<Long>)

@@ -32,11 +32,29 @@ data class Book(
     val addedAt: Long = 0,
     val lastReadAt: Long = 0,
     val isArchived: Boolean = false,
+    /**
+     * The moment the book was put away in the box, or taken out of it.
+     *
+     * The archive is a thing about the book that both devices share, so it has to say when
+     * it happened: when two sides disagree, the newer moment is the one that is right.
+     */
+    val archivedAt: Long = 0,
 ) {
     val fileName: String get() = filePath.substringAfterLast('/')
 
     val hasCover: Boolean get() = coverPath != null
 }
+
+/**
+ * Where a book stands on the shelf, and when that was last decided.
+ *
+ * The same thing on both sides of a sync: a book is either on the shelf or in the box at the
+ * end of it, and the two devices agree on that by comparing moments.
+ */
+data class ShelfState(
+    val archived: Boolean = false,
+    val updatedAt: Long = 0,
+)
 
 /** A [Book] joined with the reader state the shelf needs; [progress] is null until first opened. */
 data class ShelfEntry(

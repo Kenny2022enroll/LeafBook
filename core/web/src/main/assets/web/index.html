@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>叶舟 · 网页阅读器</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">叶舟<span>网页阅读器</span></div>
+  <div class="tools">
+    <button id="smaller" type="button" title="字小一点">A−</button>
+    <button id="bigger" type="button" title="字大一点">A+</button>
+    <select id="theme" title="纸张"></select>
+    <span id="source" class="source"></span>
+  </div>
+</header>
+
+<main>
+  <aside class="shelf">
+    <h2>书架</h2>
+    <div id="bookList" class="booklist"></div>
+    <p id="shelfEmpty" class="empty" hidden></p>
+  </aside>
+
+  <section id="reader" class="reader" hidden>
+    <div class="readerbar">
+      <button id="prev" type="button">‹ 上一章</button>
+      <div class="where">
+        <span id="bookTitle"></span>
+        <span id="position"></span>
+      </div>
+      <button id="markButton" type="button" title="在读到这里放个书签">书签</button>
+      <button id="tocButton" type="button">目录</button>
+      <button id="next" type="button">下一章 ›</button>
+    </div>
+    <article id="content" class="content"></article>
+  </section>
+
+  <div id="welcome" class="welcome">
+    <p>从左边选一本书开始读。</p>
+    <p class="hint">读到哪里会写回手机；手机上的进度和划线也跟着变。</p>
+  </div>
+</main>
+
+<div id="tocPanel" class="tocpanel" hidden>
+  <div class="tochead">目录<button id="tocClose" type="button">×</button></div>
+  <div id="tocList" class="toclist"></div>
+</div>
+
+<div id="toolbar" class="toolbar" hidden></div>
+
+<div id="pairing" class="pairing" hidden>
+  <div class="pairingbox">
+    <p class="title">这台手机给网页版设了配对码</p>
+    <p class="hint">向手机的主人问一句，把码填在这里。</p>
+    <input id="pairingCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+    <button id="pairingOk" type="button">打开</button>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

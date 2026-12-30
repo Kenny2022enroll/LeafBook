@@ -54,6 +54,7 @@ fun BookEntity.toDomain(): Book = Book(
     addedAt = addedAt,
     lastReadAt = lastReadAt,
     isArchived = isArchived,
+    archivedAt = archivedAt,
 )
 
 fun Book.toEntity(): BookEntity = BookEntity(
@@ -78,6 +79,7 @@ fun Book.toEntity(): BookEntity = BookEntity(
     addedAt = addedAt,
     lastReadAt = lastReadAt,
     isArchived = isArchived,
+    archivedAt = archivedAt,
 )
 
 fun ProgressEntity.toDomain(): ReadingProgress = ReadingProgress(

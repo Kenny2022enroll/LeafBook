@@ -1,6 +1,7 @@
 package io.leafbook.core.data
 
 import io.leafbook.core.common.time.AppClock
+import io.leafbook.core.files.BookStorage
 import io.leafbook.core.model.BookFormat
 import io.leafbook.core.model.Chapter
 import io.leafbook.core.model.ContentBlock

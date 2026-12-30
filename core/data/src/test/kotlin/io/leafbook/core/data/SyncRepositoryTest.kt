@@ -9,12 +9,14 @@ import io.leafbook.core.datastore.MemorySettingsStore
 import io.leafbook.core.model.AppSettings
 import io.leafbook.core.model.WebDavConfig
 import io.leafbook.core.network.WebDavClient
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -35,6 +37,7 @@ class SyncRepositoryTest {
         val settings: MemorySettingsStore,
         val clock: ManualClock,
         val dav: FakeDavServer,
+        minAutoSyncIntervalMillis: Long = SyncRepository.MIN_AUTO_SYNC_INTERVAL_MILLIS,
     ) {
         val sync = SyncRepository(
             settings = settings,
@@ -45,6 +48,7 @@ class SyncRepositoryTest {
             syncStateDao = db.syncStateDao,
             clock = clock,
             clientFor = { config -> WebDavClient(config) },
+            minAutoSyncIntervalMillis = minAutoSyncIntervalMillis,
         )
     }
 
@@ -66,6 +70,18 @@ class SyncRepositoryTest {
 
     private fun device(savedAt: Long = 0, columns: Int = 3, fontSize: Float = 18f) =
         Device(FakeDatabase(), settings(savedAt, columns, fontSize), ManualClock(savedAt.coerceAtLeast(1)), dav)
+
+    /** A device whose automatic sync is on, and which does not wait long between two of them. */
+    private fun autoDevice() = Device(
+        db = FakeDatabase(),
+        settings = MemorySettingsStore(
+            settings = AppSettings(autoSyncEnabled = true, savedAt = 1_000),
+            webDavConfig = WebDavConfig(url = dav.url(), remoteDir = "/leafbook"),
+        ),
+        clock = ManualClock(1_000),
+        dav = dav,
+        minAutoSyncIntervalMillis = 0,
+    )
 
     private suspend fun seedBook(db: FakeDatabase, hash: String = HASH, title: String = "三体"): Long = db.bookDao.insert(
         BookEntity(
@@ -222,6 +238,90 @@ class SyncRepositoryTest {
         assertTrue(outcome.errors.any { it.contains("settings.json") && it.contains("账号权限") }, "errors: ${outcome.errors}")
     }
 
+    @Test
+    fun aFileThatHasNotChangedIsNotReadAgain() = runBlocking {
+        val a = device(savedAt = 1_000)
+        val bookA = seedBook(a.db)
+        a.db.progressDao.upsert(ProgressEntity(bookA, 2, 100, 0.4f, 900, false))
+        a.db.syncStateDao.mark(bookA, progress = true)
+        a.sync.syncNow()
+
+        val b = device()
+        seedBook(b.db)
+        b.sync.syncNow()
+
+        // The second time round nothing has changed on the server, and a reader's traffic is
+        // not spent on reading the same files again.
+        val reads = dav.requests("GET")
+        b.sync.syncNow()
+        assertEquals(reads, dav.requests("GET"), "a file that had not changed was read again")
+    }
+
+    @Test
+    fun aServerThatSaysNothingAboutAFileIsReadAgainRatherThanTrusted() = runBlocking {
+        // The server says neither when the file changed nor what it is called: a file can
+        // change without changing its length - a reading position that moves from one page
+        // to the next is often the same number of characters - so it is read again.
+        dav.describesFiles = false
+        val a = device(savedAt = 1_000)
+        val bookA = seedBook(a.db)
+        a.db.progressDao.upsert(ProgressEntity(bookA, 2, 100, 0.4f, 900, false))
+        a.db.syncStateDao.mark(bookA, progress = true)
+        a.sync.syncNow()
+
+        val b = device()
+        seedBook(b.db)
+        b.sync.syncNow()
+
+        val reads = dav.requests("GET")
+        b.sync.syncNow()
+        assertTrue(dav.requests("GET") > reads, "a file the server says nothing about was taken for unchanged")
+    }
+
+    @Test
+    fun theSyncFolderIsMadeOnceAndNotAskedAboutAgain() = runBlocking {
+        val device = device(savedAt = 1_000)
+        seedBook(device.db)
+        device.sync.syncNow()
+        val made = dav.requests("MKCOL")
+        assertTrue(made > 0, "the sync folder was never made")
+
+        device.sync.syncNow()
+        assertEquals(made, dav.requests("MKCOL"), "the sync folder was made again")
+    }
+
+    @Test
+    fun aChangeThatArrivesWhileASyncIsRunningIsCarriedByTheNextOne() = runBlocking {
+        val device = autoDevice()
+        val book = seedBook(device.db)
+        device.db.progressDao.upsert(ProgressEntity(book, 2, 100, 0.4f, 900, false))
+        device.db.syncStateDao.mark(book, progress = true)
+
+        // The write is slow, so the first sync is still at work when the reader has read on.
+        dav.putDelayMillis = 400
+        device.sync.scheduleSync(0)
+        delay(700)
+        device.db.progressDao.upsert(ProgressEntity(book, 9, 900, 0.9f, 1_200, false))
+        device.db.syncStateDao.mark(book, progress = true)
+        device.sync.scheduleSync(0)
+        dav.putDelayMillis = 0
+
+        val remote = waitForProgress("1200")
+        assertTrue(remote.contains("\"updatedAt\":1200"), "the change that arrived during the sync was lost: $remote")
+    }
+
+    /** Waits for the position on the server to say [expected], and gives up after a while. */
+    private suspend fun waitForProgress(expected: String): String {
+        repeat(60) {
+            val remote = dav.files().entries.firstOrNull { it.key.endsWith(".progress.json") }?.value
+                ?.toString(Charsets.UTF_8).orEmpty()
+            if (remote.contains("\"updatedAt\":$expected\"")) return remote
+            delay(100)
+        }
+        return dav.files().entries.firstOrNull { it.key.endsWith(".progress.json") }?.value
+            ?.toString(Charsets.UTF_8).orEmpty()
+    }
+
     private fun highlight(
         bookId: Long,
         text: String,
@@ -241,6 +341,96 @@ class SyncRepositoryTest {
         createdAt = 800,
         updatedAt = updatedAt,
     )
+
+    @Test
+    fun theCompatibilityFormatWritesWhatOtherReadersUnderstand() = runBlocking {
+        val device = device(savedAt = 1_000)
+        seedBook(device.db)
+        device.settings.updateWebDavConfig { it.copy(compatFormat = true) }
+
+        val result = device.sync.syncNow()
+        assertTrue(result is io.leafbook.core.common.AppResult.Success, "sync failed: $result")
+
+        val files = decodedFiles()
+        val metadata = files.entries.firstOrNull { it.key.endsWith("library/三体 - 刘慈欣.opf") }
+        assertTrue(metadata != null, "the metadata of the book was not written: " + files.keys)
+        val opf = metadata.value.toString(Charsets.UTF_8)
+        assertTrue(opf.contains("<dc:title>三体</dc:title>"), opf)
+        assertTrue(opf.contains("../books/" + HASH + ".epub"), opf)
+
+        val catalog = files.entries.firstOrNull { it.key.endsWith("library/opds.xml") }
+        assertTrue(catalog != null, "the catalog was not written: " + files.keys)
+        val feed = catalog.value.toString(Charsets.UTF_8)
+        assertTrue(feed.contains("<title>三体</title>"), feed)
+        assertTrue(feed.contains("../books/" + HASH + ".epub"), feed)
+    }
+
+    @Test
+    fun theProgressCarriesTheNamesOtherReadersGiveTheBook() = runBlocking {
+        val device = device(savedAt = 1_000)
+        val book = seedBook(device.db)
+        device.db.progressDao.upsert(ProgressEntity(book, 2, 100, 0.4f, 900, false))
+        device.db.syncStateDao.mark(book, progress = true)
+
+        device.sync.syncNow()
+
+        val progress = decodedFiles().entries.first { it.key.endsWith(".progress.json") }.value.toString(Charsets.UTF_8)
+        assertTrue(progress.contains("\"documentIds\""), progress)
+        assertTrue(progress.contains("\"displayFileName\""), progress)
+    }
+
+    @Test
+    fun aBookPutAwayOnOneDeviceIsPutAwayOnTheOtherToo() = runBlocking {
+        val a = device(savedAt = 1_000)
+        val bookA = seedBook(a.db)
+        a.clock.value = 2_000
+        a.db.bookDao.setArchived(listOf(bookA), archived = true, archivedAt = 2_000)
+
+        val pushed = a.sync.syncNow()
+        assertTrue(pushed is io.leafbook.core.common.AppResult.Success, "device A failed: $pushed")
+        assertEquals(1, (pushed as io.leafbook.core.common.AppResult.Success).value.archivedPushed)
+        assertTrue(dav.files().keys.any { it.endsWith(".shelf.json") }, "the place of the book is sent")
+
+        val b = device()
+        val bookB = seedBook(b.db)
+        val pulled = b.sync.syncNow()
+        assertTrue(pulled is io.leafbook.core.common.AppResult.Success, "device B failed: $pulled")
+        assertEquals(1, (pulled as io.leafbook.core.common.AppResult.Success).value.archivedPulled)
+
+        val book = b.db.bookDao.getById(bookB)!!
+        assertTrue(book.isArchived, "the book is in the box on this device too")
+        assertEquals(2_000L, book.archivedAt, "the moment it was put away is the same one")
+    }
+
+    @Test
+    fun aBookTakenOutOfTheBoxOnOneDeviceComesBackOnTheOther() = runBlocking {
+        val a = device(savedAt = 1_000)
+        val bookA = seedBook(a.db)
+        a.clock.value = 2_000
+        a.db.bookDao.setArchived(listOf(bookA), archived = true, archivedAt = 2_000)
+        a.sync.syncNow()
+
+        // The other device takes the book out of the box.
+        val b = device()
+        val bookB = seedBook(b.db)
+        b.sync.syncNow()
+        b.clock.value = 3_000
+        b.db.bookDao.setArchived(listOf(bookB), archived = false, archivedAt = 3_000)
+        b.sync.syncNow()
+
+        // The first device hears about it, and the book is back on its shelf.
+        a.clock.value = 4_000
+        a.sync.syncNow()
+        val book = a.db.bookDao.getById(bookA)!!
+        assertFalse(book.isArchived, "the book is back on the shelf")
+        assertEquals(3_000L, book.archivedAt, "the newer moment is the one that counts")
+    }
+
+    /** The files on the server, with the names they are really called by. */
+    private fun decodedFiles(): Map<String, ByteArray> =
+        dav.files().entries.associate { (path, bytes) ->
+            java.net.URLDecoder.decode(path, "UTF-8") to bytes
+        }
 
     private companion object {
         const val HASH = "a1b2c3d4e5f6"

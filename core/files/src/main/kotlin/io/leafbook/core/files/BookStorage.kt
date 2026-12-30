@@ -1,4 +1,4 @@
-package io.leafbook.core.data
+package io.leafbook.core.files
 
 import io.leafbook.core.model.Book
 import io.leafbook.core.parser.util.ImageSniffer

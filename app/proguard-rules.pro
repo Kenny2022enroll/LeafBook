@@ -26,6 +26,9 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
+# kXML is part of the Android runtime but not of android.jar; the WebDAV listing reader names it directly.
+-dontwarn org.kxml2.io.**
+
 # Compose and AndroidX ship their own rules; this keeps stack traces readable in crash reports.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

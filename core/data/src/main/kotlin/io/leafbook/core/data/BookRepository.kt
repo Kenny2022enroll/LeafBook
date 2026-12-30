@@ -9,9 +9,11 @@ import io.leafbook.core.database.dao.BookWithProgress
 import io.leafbook.core.database.entity.BookGroupRef
 import io.leafbook.core.database.mapper.toDomain
 import io.leafbook.core.database.mapper.toEntity
+import io.leafbook.core.files.BookStorage
 import io.leafbook.core.model.Book
 import io.leafbook.core.model.BookGroup
 import io.leafbook.core.model.ShelfEntry
+import io.leafbook.core.model.ShelfOrder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -57,8 +59,14 @@ class BookRepository(
         books.forEach(storage::deleteBookFiles)
     }
 
+    /**
+     * Puts books away in the box at the end of the shelf, or takes them out of it.
+     *
+     * The moment of the change is written down: the archive is a thing about the book that
+     * both devices share, and the newer of the two moments is the one that is right.
+     */
     suspend fun setArchived(bookIds: Collection<Long>, archived: Boolean) {
-        if (bookIds.isNotEmpty()) bookDao.setArchived(bookIds.toList(), archived)
+        if (bookIds.isNotEmpty()) bookDao.setArchived(bookIds.toList(), archived, clock.now())
     }
 
     /** Saves edits to title and author; everything else stays as it was stored at import. */

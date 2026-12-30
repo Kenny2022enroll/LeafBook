@@ -24,6 +24,7 @@ private val READER_CONFIG = stringPreferencesKey("reader_config")
 private val TTS_CONFIG = stringPreferencesKey("tts_config")
 private val AI_CONFIG = stringPreferencesKey("ai_config")
 private val WEB_DAV_CONFIG = stringPreferencesKey("webdav_config")
+private val WEB_PAIRING_CODE = stringPreferencesKey("web_pairing_code")
 private val ENTITLEMENT = stringPreferencesKey("entitlement")
 
 /**
@@ -46,6 +47,7 @@ class DataStoreSettingsStore(
         stored(TTS_CONFIG, { TtsConfig() }) { json.decodeFromString<TtsConfig>(it) }
     override val aiConfig: Flow<AiConfig> = stored(AI_CONFIG, { AiConfig() }, ::readAi)
     override val webDavConfig: Flow<WebDavConfig> = stored(WEB_DAV_CONFIG, { WebDavConfig() }, ::readWebDav)
+    override val webPairingCode: Flow<String> = stored(WEB_PAIRING_CODE, { "" }, ::readPairingCode)
     override val entitlement: Flow<Entitlement> =
         stored(ENTITLEMENT, { Entitlement() }) { json.decodeFromString<Entitlement>(it) }
 
@@ -99,6 +101,14 @@ class DataStoreSettingsStore(
         transform,
     )
 
+    override suspend fun updateWebPairingCode(code: String) = update(
+        WEB_PAIRING_CODE,
+        { "" },
+        ::readPairingCode,
+        { seal(it) },
+        { code },
+    )
+
     /** Nothing is sealed when there is nothing to protect, so a device with a broken keystore can still save the rest. */
     private fun seal(secret: String): String = if (secret.isEmpty()) "" else secrets.encrypt(secret)
 
@@ -119,6 +129,16 @@ class DataStoreSettingsStore(
         val stored = json.decodeFromString<AiConfig>(raw)
         return if (stored.apiKey.isEmpty()) stored else stored.copy(apiKey = secrets.decrypt(stored.apiKey) ?: "")
     }
+
+    /**
+     * The pairing code of the web reader, opened.
+     *
+     * A code that no longer opens - the keystore key is gone after a backup was restored onto
+     * another device - comes back empty, so that the network is served without one rather than
+     * with a code nobody knows.
+     */
+    private fun readPairingCode(raw: String): String =
+        if (raw.isEmpty()) "" else secrets.decrypt(raw) ?: ""
 
     private fun readWebDav(raw: String): WebDavConfig {
         val stored = json.decodeFromString<WebDavConfig>(raw)

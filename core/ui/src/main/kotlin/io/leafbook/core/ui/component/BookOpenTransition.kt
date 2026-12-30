@@ -37,6 +37,7 @@ import androidx.compose.ui.util.lerp
 import io.leafbook.core.model.Book
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -159,7 +160,9 @@ class BookOpenController {
         // it has to hold the screen underneath.
         phase = Phase.OPENING
         moveScope = scope
-        moving = scope.launch {
+        // Started at once, not on the next frame: the cover is back on the shelf before the
+        // frame that first draws the move, or that frame shows it where the last move left it.
+        moving = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             grow.snapTo(0f)
             turn.snapTo(0f)
             // 1. The reader is mounted at once, under the cover, where the cover is: the page
@@ -392,35 +395,11 @@ fun BookOpenTransition(
                 )
             },
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .drawWithContent {
-                    val u = turn().coerceIn(0f, 1f)
-                    if (u <= 0.001f) {
-                        // Still shut: the cover is drawn as it is, at its exact interpolated rect.
-                        drawContent()
-                        return@drawWithContent
-                    }
-                    // The cover is recorded once, and every strip is drawn from the copy.
-                    // Recording it again on every frame would fill every frame with work
-                    // that has already been done - and a frame that is late is a frame the
-                    // reader sees the book stutter in.
-                    if (!recording.matches(contentKey, size)) {
-                        layer.record { this@drawWithContent.drawContent() }
-                        recording.remember(contentKey, size)
-                    }
-                    drawCurledSheet(
-                        layer = layer,
-                        width = size.width,
-                        height = size.height,
-                        turn = u,
-                        backColour = backColour,
-                        density = density,
-                    )
-                },
-        ) {
-            val currentTurn = turn()
+        Box(Modifier.fillMaxSize()) {
+            // The cover is laid out at the rect it has grown to, so everything drawn in it in
+            // dips - the rounded corner, the spine, the label - stays the size it is on the
+            // shelf. The page under it is carried to the same rect (it is rounded to whole
+            // pixels, so the two cannot disagree by a fraction of one).
             Box(
                 Modifier
                     .layout { measurable, constraints ->
@@ -433,12 +412,35 @@ fun BookOpenTransition(
                         val placeable = measurable.measure(
                             androidx.compose.ui.unit.Constraints.fixed(w, h),
                         )
-                        layout(constraints.maxWidth, constraints.maxHeight) {
-                            placeable.placeRelative(x, y)
-                        }
+                        layout(constraints.maxWidth, constraints.maxHeight) { placeable.placeRelative(x, y) }
                     }
-                    .graphicsLayer {
-                        alpha = visibleAlpha(currentTurn)
+                    // Read here and not in composition, so a frame of the turn re-lays out the
+                    // cover and never recomposes it.
+                    .graphicsLayer { alpha = visibleAlpha(turn()) }
+                    .drawWithContent {
+                        val u = turn().coerceIn(0f, 1f)
+                        if (u <= 0.001f) {
+                            // Still shut: the cover is drawn as it is.
+                            drawContent()
+                            return@drawWithContent
+                        }
+                        // The cover is drawn here in its own coordinates - its top left corner
+                        // is the origin and its own width and height are the sheet - so the
+                        // recorded copy is the sheet wherever on the screen the cover has got
+                        // to. It is recorded again only when the cover changes: a picture that
+                        // arrives late, or a cover that is still growing.
+                        if (!recording.matches(contentKey, size)) {
+                            layer.record { this@drawWithContent.drawContent() }
+                            recording.remember(contentKey, size)
+                        }
+                        drawCurledSheet(
+                            layer = layer,
+                            width = size.width,
+                            height = size.height,
+                            turn = u,
+                            backColour = backColour,
+                            density = density,
+                        )
                     },
             ) {
                 cover()
@@ -475,12 +477,17 @@ private fun Float.clamp01(): Float = this.coerceIn(0f, 1f)
 
 private fun easing(value: Float): Float = FastOutSlowInEasing.transform(value.coerceIn(0f, 1f))
 
-/** The cover's rectangle on the screen for growth [g] (0 = at its shelf place, 1 = full screen). */
+/**
+ * The cover's rectangle on the screen for growth [g] (0 = at its shelf place, 1 = full screen).
+ *
+ * The rectangle is on whole pixels. The cover is placed by it and the page under it is scaled
+ * to it; on whole pixels the two land on the same edges, and not a fraction of a pixel apart.
+ */
 private fun grownRect(from: Rect, screen: Size, g: Float): Rect = Rect(
-    left = lerp(from.left, 0f, g),
-    top = lerp(from.top, 0f, g),
-    right = lerp(from.right, screen.width, g),
-    bottom = lerp(from.bottom, screen.height, g),
+    left = lerp(from.left, 0f, g).roundToInt().toFloat(),
+    top = lerp(from.top, 0f, g).roundToInt().toFloat(),
+    right = lerp(from.right, screen.width, g).roundToInt().toFloat(),
+    bottom = lerp(from.bottom, screen.height, g).roundToInt().toFloat(),
 )
 
 /**
@@ -568,8 +575,8 @@ internal fun visibleAlpha(turn: Float): Float {
 /**
  * Draws the cover as a fan of strips, bent across its width and hinged at the left edge.
  *
- * The strips are in the cover's own coordinates (the full-screen box the caller recorded); the
- * caller's growth layer maps those to the cover's rectangle on screen.
+ * The strips are in the cover's own coordinates: the recorded copy is the cover at the rect it
+ * has grown to, with its corner at the origin.
  */
 private fun DrawScope.drawCurledSheet(
     layer: GraphicsLayer,
@@ -603,7 +610,9 @@ private fun DrawScope.drawCurledSheet(
         val face = faceWidths[i]
         val projected = stripWidth * face
         val left = if (projected >= 0f) x else x + projected
-        val right = left + abs(projected)
+        // Each strip runs a hair past its right edge, under the next one: two strips that
+        // abut exactly leave a seam a fraction of a pixel wide, and the page shows through it.
+        val right = left + abs(projected) + 1f
         x += projected
         if (right - left < 0.01f) continue
 
@@ -693,7 +702,8 @@ fun BookOpenOverlay(controller: BookOpenController) {
                 spine = true,
                 pages = true,
                 label = true,
-                labelHeight = with(densityObj) { rect.height.toDp() } * 0.26f,
+                // The shelf's own label height, so the cover in motion is the one on the shelf.
+            labelHeight = (with(densityObj) { rect.height.toDp() } * 0.26f).coerceIn(22.dp, 40.dp),
             )
         }
     }

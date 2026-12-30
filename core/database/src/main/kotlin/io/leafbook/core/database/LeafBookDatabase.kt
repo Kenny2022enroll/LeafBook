@@ -2,6 +2,8 @@ package io.leafbook.core.database
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import io.leafbook.core.database.dao.BookmarkDao
 import io.leafbook.core.database.dao.BookDao
 import io.leafbook.core.database.dao.FontDao
@@ -36,7 +38,7 @@ import io.leafbook.core.database.entity.SyncStateEntity
         FontEntity::class,
         SyncStateEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class LeafBookDatabase : RoomDatabase() {
@@ -51,5 +53,21 @@ abstract class LeafBookDatabase : RoomDatabase() {
 
     companion object {
         const val NAME = "leafbook.db"
+
+        /**
+         * The archive became a thing about the book that both devices share.
+         *
+         * The column remembers when a book was put away or taken out, so that two devices
+         * can settle on the newer of the two. Zero for the books that were never put away.
+         */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN archivedAt INTEGER NOT NULL DEFAULT 0")
+                // The books that were already in the box get the moment of the upgrade. The
+                // column has no other moment to give them, and a book that was put away must
+                // not come back just because the other device has never heard of it.
+                db.execSQL("UPDATE books SET archivedAt = ${System.currentTimeMillis()} WHERE isArchived = 1")
+            }
+        }
     }
 }

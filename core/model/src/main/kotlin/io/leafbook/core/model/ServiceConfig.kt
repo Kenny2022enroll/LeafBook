@@ -39,6 +39,16 @@ data class WebDavConfig(
     /** Sync original book files and covers in addition to notes, bookmarks, progress and settings. */
     val syncBooks: Boolean = true,
     /**
+     * Also write the files other readers understand.
+     *
+     * The metadata of every book, a copy of its cover and a catalog of the library are written
+     * into a folder of their own next to the sync data. The format this app uses is not touched:
+     * the books stay where they are, and the new files only describe them.
+     *
+     * Off by default. It is for the reader who wants the same books to turn up in another app.
+     */
+    val compatFormat: Boolean = false,
+    /**
      * Trust any certificate, including a self-signed one.
      *
      * Home servers - a Synology, a Nextcloud, a NAS with a certificate nobody signed - are the

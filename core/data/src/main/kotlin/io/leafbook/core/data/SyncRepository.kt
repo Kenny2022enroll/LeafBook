@@ -4,13 +4,9 @@ import io.leafbook.core.common.AppResult
 import io.leafbook.core.common.appResult
 import io.leafbook.core.common.coroutines.AppDispatchers
 import io.leafbook.core.common.coroutines.DefaultAppDispatchers
+import io.leafbook.core.common.io.Hashing
 import io.leafbook.core.common.time.AppClock
 import io.leafbook.core.common.time.SystemAppClock
-import io.leafbook.core.data.sync.AnnotationsDocument
-import io.leafbook.core.data.sync.BookMetaDocument
-import io.leafbook.core.data.sync.ProgressDocument
-import io.leafbook.core.data.sync.SettingsDocument
-import io.leafbook.core.data.sync.SyncedSettings
 import io.leafbook.core.database.dao.BookDao
 import io.leafbook.core.database.dao.BookmarkDao
 import io.leafbook.core.database.dao.HighlightDao
@@ -23,13 +19,29 @@ import io.leafbook.core.database.entity.SyncStateEntity
 import io.leafbook.core.database.mapper.toDomain
 import io.leafbook.core.database.mapper.toEntity
 import io.leafbook.core.datastore.SettingsStore
+import io.leafbook.core.files.BookStorage
 import io.leafbook.core.model.Bookmark
 import io.leafbook.core.model.Highlight
 import io.leafbook.core.model.ReadingProgress
+import io.leafbook.core.model.ShelfState
 import io.leafbook.core.model.WebDavConfig
-import io.leafbook.core.network.RemoteEntry
 import io.leafbook.core.network.WebDavClient
 import io.leafbook.core.network.WebDavException
+import io.leafbook.core.sync.AnnotationsDocument
+import io.leafbook.core.sync.BookMetaDocument
+import io.leafbook.core.sync.DocumentIds
+import io.leafbook.core.sync.InteropBook
+import io.leafbook.core.sync.InteropLibrary
+import io.leafbook.core.sync.ProgressDocument
+import io.leafbook.core.sync.SettingsDocument
+import io.leafbook.core.sync.ShelfStateDocument
+import io.leafbook.core.sync.SyncedSettings
+import io.leafbook.core.sync.SyncCache
+import io.leafbook.core.sync.SyncMerge
+import io.leafbook.core.sync.SyncOutcome
+import io.leafbook.core.sync.SyncPaths
+import io.leafbook.core.sync.SyncStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -42,34 +54,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
-
-/** What one sync did. [errors] names the files that could not be read or written, without stopping the rest. */
-data class SyncOutcome(
-    val uploadedProgress: Int = 0,
-    val downloadedProgress: Int = 0,
-    val mergedMarks: Int = 0,
-    val settingsPulled: Boolean = false,
-    val settingsPushed: Boolean = false,
-    val uploadedBooks: Int = 0,
-    val downloadedBooks: Int = 0,
-    val errors: List<String> = emptyList(),
-) {
-    val changedAnything: Boolean
-        get() = uploadedProgress + downloadedProgress + mergedMarks + uploadedBooks + downloadedBooks > 0 ||
-            settingsPulled || settingsPushed
-}
-
-/** Background sync status, observed by Settings without interrupting the reader. */
-sealed interface SyncStatus {
-    data object Idle : SyncStatus
-    data object Syncing : SyncStatus
-    data class Synced(val at: Long) : SyncStatus
-    data class Cooldown(val until: Long, val reason: String) : SyncStatus
-    data class Error(val message: String) : SyncStatus
-}
 
 /**
  * Sync through a folder on a WebDAV server.
@@ -98,13 +84,24 @@ class SyncRepository(
     private val clock: AppClock = SystemAppClock,
     private val dispatchers: AppDispatchers = DefaultAppDispatchers,
     private val clientFor: (WebDavConfig) -> WebDavClient = { WebDavClient(it) },
+    /** The shortest time between two automatic syncs. */
+    private val minAutoSyncIntervalMillis: Long = MIN_AUTO_SYNC_INTERVAL_MILLIS,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val mutex = Mutex()
     private val cache = SyncCache.load(cacheFile, json)
     private val autoScope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    /** The waiting timer. It is dropped whenever a new change arrives. */
     private var pendingAutoSync: Job? = null
+    /** When the last sync ended. */
     private var lastAutoSyncAt: Long = 0L
+    /** When the last sync began: a sync that began after a change has already carried it. */
+    private var lastSyncStartedAt: Long = 0L
+    /** True while a sync is at work. */
+    @Volatile
+    private var syncRunning: Boolean = false
+    /** Whether another sync is wanted once the one that is running is done. */
+    @Volatile
     private var resyncRequested: Boolean = false
 
     @Volatile
@@ -125,7 +122,7 @@ class SyncRepository(
         client.checkConnection()
         rememberWorkingAddress(config, client)
         try {
-            client.ensureDirectory(folder(config))
+            client.ensureDirectory(SyncPaths.folder(config.remoteDir))
         } catch (e: WebDavException) {
             val reason = e.message ?: "未知原因"
             throw WebDavException(e.status, "连上了服务器，但建不出同步文件夹「" + config.remoteDir + "」：" + reason)
@@ -140,57 +137,82 @@ class SyncRepository(
      * [MIN_AUTO_SYNC_INTERVAL_MILLIS] and any active 429/507 cooldown.
      */
     fun scheduleSync(debounceMillis: Long = DEFAULT_DEBOUNCE_MILLIS) {
+        val changedAt = clock.now()
+        if (syncRunning) {
+            // A sync is at work. It may have taken its picture before this change, so it is
+            // asked to run once more when it is done: the one that is running is not cut
+            // short, and the change is not lost.
+            resyncRequested = true
+            return
+        }
         pendingAutoSync?.cancel()
         pendingAutoSync = autoScope.launch {
             val autoEnabled = settings.settings.first().autoSyncEnabled
             val config = settings.webDavConfig.first()
             if (!autoEnabled || !config.isConfigured) return@launch
 
-            delay(debounceMillis.coerceAtLeast(500L))
+            delay(debounceMillis.coerceAtLeast(MIN_DEBOUNCE_MILLIS))
 
-            val now = clock.now()
-            if (now < rateLimitedUntil) {
+            // A cooldown is waited out rather than dropped: a change that arrives during one
+            // must not be lost.
+            val cooling = rateLimitedUntil - clock.now()
+            if (cooling > 0) {
                 _status.value = SyncStatus.Cooldown(rateLimitedUntil, rateLimitReason)
-                return@launch
+                delay(cooling)
             }
 
-            val elapsed = now - lastAutoSyncAt
-            if (lastAutoSyncAt > 0 && elapsed < MIN_AUTO_SYNC_INTERVAL_MILLIS) {
-                delay(MIN_AUTO_SYNC_INTERVAL_MILLIS - elapsed)
+            val elapsed = clock.now() - lastAutoSyncAt
+            if (lastAutoSyncAt > 0 && elapsed < minAutoSyncIntervalMillis) {
+                delay(minAutoSyncIntervalMillis - elapsed)
             }
 
             mutex.withLock {
-                if (resyncRequested) {
-                    resyncRequested = false
-                }
-                _status.value = SyncStatus.Syncing
-                val result = runCatching { syncBlocking(isAuto = true) }
-                lastAutoSyncAt = clock.now()
-                result.onSuccess { outcome ->
-                    if (rateLimitedUntil > clock.now()) {
-                        _status.value = SyncStatus.Cooldown(rateLimitedUntil, rateLimitReason)
-                    } else if (outcome.errors.isNotEmpty()) {
-                        _status.value = SyncStatus.Error(outcome.errors.first())
-                    } else {
-                        _status.value = SyncStatus.Synced(clock.now())
+                // A sync that began after this change has already carried it.
+                if (lastSyncStartedAt > changedAt) return@withLock
+                syncRunning = true
+                try {
+                    _status.value = SyncStatus.Syncing
+                    lastSyncStartedAt = clock.now()
+                    val result = attempt { syncBlocking(isAuto = true) }
+                    lastAutoSyncAt = clock.now()
+                    result.onSuccess { outcome ->
+                        if (rateLimitedUntil > clock.now()) {
+                            _status.value = SyncStatus.Cooldown(rateLimitedUntil, rateLimitReason)
+                        } else if (outcome.errors.isNotEmpty()) {
+                            _status.value = SyncStatus.Error(outcome.errors.first())
+                        } else {
+                            _status.value = SyncStatus.Synced(clock.now())
+                        }
+                    }.onFailure {
+                        _status.value = SyncStatus.Error(reason(it))
                     }
-                }.onFailure {
-                    _status.value = SyncStatus.Error(reason(it))
-                }
-                if (resyncRequested) {
-                    resyncRequested = false
-                    scheduleSync(DEFAULT_DEBOUNCE_MILLIS)
+                } finally {
+                    syncRunning = false
                 }
             }
+            val again = resyncRequested
+            resyncRequested = false
+            // The change that asked for this is already known, so the next round does not
+            // wait as long as a fresh one would.
+            if (again) scheduleSync(MIN_DEBOUNCE_MILLIS)
         }
     }
 
     suspend fun syncNow(): AppResult<SyncOutcome> = appResult {
-        pendingAutoSync?.cancel()
-        mutex.withLock {
-            _status.value = SyncStatus.Syncing
+        // The waiting timer is dropped: this sync is the one that was wanted. A sync that is
+        // already at work is left alone - it is not cut in half to make room for this one.
+        if (!syncRunning) {
+            pendingAutoSync?.cancel()
+            pendingAutoSync = null
+        }
+        resyncRequested = false
+        val outcome = mutex.withLock {
+            syncRunning = true
             try {
+                _status.value = SyncStatus.Syncing
+                lastSyncStartedAt = clock.now()
                 val outcome = withContext(dispatchers.io) { syncBlocking(isAuto = false) }
+                lastAutoSyncAt = clock.now()
                 if (rateLimitedUntil > clock.now()) {
                     _status.value = SyncStatus.Cooldown(rateLimitedUntil, rateLimitReason)
                 } else if (outcome.errors.isNotEmpty()) {
@@ -200,11 +222,35 @@ class SyncRepository(
                 }
                 outcome
             } catch (t: Throwable) {
-                _status.value = SyncStatus.Error(reason(t))
+                // A cancelled sync is not a failure; it says nothing about the server.
+                if (t !is CancellationException) _status.value = SyncStatus.Error(reason(t))
                 throw t
+            } finally {
+                syncRunning = false
             }
         }
+        // A change that arrived while this sync was at work is carried by the next one.
+        val again = resyncRequested
+        resyncRequested = false
+        if (again) scheduleSync(MIN_DEBOUNCE_MILLIS)
+        outcome
     }
+
+    /**
+     * Runs [block] and keeps a cancellation a cancellation.
+     *
+     * The usual way of running something and catching what it throws also catches the
+     * cancellation, and a sync that has been cancelled would go on counting its failures
+     * instead of stopping.
+     */
+    private inline fun <T> attempt(block: () -> T): Result<T> =
+        try {
+            Result.success(block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
+        }
 
     private suspend fun syncBlocking(isAuto: Boolean): SyncOutcome {
         val now = clock.now()
@@ -215,13 +261,29 @@ class SyncRepository(
         val config = settings.webDavConfig.first()
         if (!config.isConfigured) throw WebDavException(null, "还没有填写服务器地址")
         val client = clientFor(config)
-        val folder = folder(config)
-        client.ensureDirectory(folder)
+        val folder = SyncPaths.folder(config.remoteDir)
+        var cacheDirty = false
+        // The folder is made once and then left alone: asking the server every time whether
+        // it is still there is a round-trip the reader pays for nothing.
+        if (!cache.folders.contains(folder)) {
+            client.ensureDirectory(folder)
+            cache.folders.add(folder)
+            cacheDirty = true
+        }
         // The first sync is often the one that finds out which scheme the server speaks; keep
         // what it found, so the next one does not start by guessing wrong again.
         rememberWorkingAddress(config, client)
 
-        val entries = client.list(folder)
+        val entries = try {
+            client.list(folder)
+        } catch (e: WebDavException) {
+            if (e.isNotFound) {
+                // The folder is gone from the server; it is made again next time.
+                cache.folders.remove(folder)
+                cacheDirty = true
+            }
+            throw e
+        }
         val remoteFiles = entries.filterNot { it.isCollection }
         val remoteByName = remoteFiles.associateBy { it.name }
         val errors = mutableListOf<String>()
@@ -232,7 +294,8 @@ class SyncRepository(
         var settingsPushed = false
         var uploadedBooks = 0
         var downloadedBooks = 0
-        var cacheDirty = false
+        var archivedPushed = 0
+        var archivedPulled = 0
 
         fun recordQuotaLimit(e: Throwable): Boolean {
             val dav = e as? WebDavException ?: return false
@@ -267,18 +330,30 @@ class SyncRepository(
                 percent = progress.percent,
                 updatedAt = progress.updatedAt,
                 isFinished = progress.isFinished,
+                // The other names this book may have, so that a position can be recognised
+                // by a reader that identifies books in another way.
+                documentIds = DocumentIds.of(
+                    File(book.filePath),
+                    InteropLibrary.displayFileName(interopBook(book)),
+                ),
             )
             val name = book.hash + ProgressDocument.SUFFIX
-            runCatching {
-                client.upload(path(folder, name), json.encodeToString(ProgressDocument.serializer(), document).toByteArray(), "application/json")
+            val payload = json.encodeToString(ProgressDocument.serializer(), document).toByteArray()
+            attempt {
+                client.upload(SyncPaths.path(folder, name), payload, "application/json")
             }.onSuccess { etag ->
                 uploadedProgress++
-                cache.record(name, etag, document.updatedAt, -1L)
+                cache.recordUpload(name, etag, payload.size.toLong())
                 cacheDirty = true
                 // Reload: the row may have changed since the snapshot was taken, and writing the
                 // snapshot back would resurrect a flag another part of this sync has cleared.
                 val latest = syncStateDao.get(book.id) ?: SyncStateEntity(book.id, false, false, 0)
-                syncStateDao.upsert(latest.copy(progressDirty = false, syncedAt = now))
+                // The reader may have read on while the file was being written. The flag is
+                // only cleared when what was written is still what is stored: clearing it
+                // for a position that has already moved on would lose that position.
+                val stored = progressDao.get(book.id)
+                val stillStored = stored == null || stored.updatedAt <= document.updatedAt
+                syncStateDao.upsert(latest.copy(progressDirty = !stillStored, syncedAt = now))
             }.onFailure {
                 errors += "上传 $name 失败：${reason(it)}"
                 recordQuotaLimit(it)
@@ -291,9 +366,9 @@ class SyncRepository(
             val hash = name.removeSuffix(ProgressDocument.SUFFIX)
             val book = bookDao.getByHash(hash) ?: continue
             // Quota-saving: skip downloading if remote ETag/size/mtime hasn't changed since last sync.
-            if (cache.isUnchanged(name, entry)) continue
-            val document = runCatching {
-                json.decodeFromString(ProgressDocument.serializer(), client.download(path(folder, name)).toString(Charsets.UTF_8))
+            if (cache.isUnchanged(name, entry.etag, entry.lastModified)) continue
+            val document = attempt {
+                json.decodeFromString(ProgressDocument.serializer(), client.download(SyncPaths.path(folder, name)).toString(Charsets.UTF_8))
             }.getOrElse {
                 errors += "读取 $name 失败：${reason(it)}"
                 recordQuotaLimit(it)
@@ -326,10 +401,10 @@ class SyncRepository(
             val localBookmarks = bookmarkDao.getForBook(book.id).map { it.toDomain() }
 
             // Quota-saving: only download marks if remote file is new or its ETag/size/mtime changed.
-            val shouldDownload = remoteEntry != null && !cache.isUnchanged(name, remoteEntry)
+            val shouldDownload = remoteEntry != null && !cache.isUnchanged(name, remoteEntry.etag, remoteEntry.lastModified)
             val remote = if (shouldDownload) {
-                runCatching {
-                    json.decodeFromString(AnnotationsDocument.serializer(), client.download(path(folder, name)).toString(Charsets.UTF_8))
+                attempt {
+                    json.decodeFromString(AnnotationsDocument.serializer(), client.download(SyncPaths.path(folder, name)).toString(Charsets.UTF_8))
                 }.getOrElse {
                     errors += "读取 $name 失败：${reason(it)}"
                     recordQuotaLimit(it)
@@ -357,10 +432,11 @@ class SyncRepository(
                     highlights = merged.highlights,
                     bookmarks = merged.bookmarks,
                 )
-                runCatching {
-                    client.upload(path(folder, name), json.encodeToString(AnnotationsDocument.serializer(), document).toByteArray(), "application/json")
+                val payload = json.encodeToString(AnnotationsDocument.serializer(), document).toByteArray()
+                attempt {
+                    client.upload(SyncPaths.path(folder, name), payload, "application/json")
                 }.onSuccess { etag ->
-                    cache.record(name, etag, document.updatedAt, -1L)
+                    cache.recordUpload(name, etag, payload.size.toLong())
                     cacheDirty = true
                 }.onFailure {
                     errors += "上传 $name 失败：${reason(it)}"
@@ -369,7 +445,12 @@ class SyncRepository(
             }
             if (isDirty && rateLimitedUntil <= clock.now()) {
                 val latest = syncStateDao.get(book.id) ?: SyncStateEntity(book.id, false, false, 0)
-                syncStateDao.upsert(latest.copy(annotationsDirty = false, syncedAt = now))
+                // A mark may have been added while the file was being written. The flag is
+                // only cleared when what was written is still what is stored: clearing it
+                // for a mark that has already been added would lose that mark.
+                val stillStored = SyncMerge.sameHighlights(highlightDao.getForBook(book.id).map { it.toDomain() }, merged.highlights) &&
+                    SyncMerge.sameBookmarks(bookmarkDao.getForBook(book.id).map { it.toDomain() }, merged.bookmarks)
+                syncStateDao.upsert(latest.copy(annotationsDirty = !stillStored, syncedAt = now))
             }
         }
 
@@ -378,10 +459,10 @@ class SyncRepository(
             val localSettings = settings.settings.first()
             val settingsName = SettingsDocument.FILE_NAME
             val remoteSettingsEntry = remoteByName[settingsName]
-            val shouldDownloadSettings = remoteSettingsEntry != null && !cache.isUnchanged(settingsName, remoteSettingsEntry)
+            val shouldDownloadSettings = remoteSettingsEntry != null && !cache.isUnchanged(settingsName, remoteSettingsEntry.etag, remoteSettingsEntry.lastModified)
             val remoteSettings = if (shouldDownloadSettings) {
-                runCatching {
-                    json.decodeFromString(SettingsDocument.serializer(), client.download(path(folder, settingsName)).toString(Charsets.UTF_8))
+                attempt {
+                    json.decodeFromString(SettingsDocument.serializer(), client.download(SyncPaths.path(folder, settingsName)).toString(Charsets.UTF_8))
                 }.getOrElse {
                     errors += "读取 $settingsName 失败：${reason(it)}"
                     recordQuotaLimit(it)
@@ -420,10 +501,20 @@ class SyncRepository(
                         savedAt = remoteSettings.savedAt,
                     )
                 }
+                // The settings that were taken are now the settings this device has: they are
+                // not a change of its own, and must not be sent straight back.
+                cache.lastSettingsPulledAt = remoteSettings.savedAt
+                cacheDirty = true
                 settingsPulled = true
             } else if (rateLimitedUntil <= clock.now()) {
                 val readerChangedLocally = readerConfig.savedAt > cache.lastReaderConfigPushedAt
-                val appSettingsChangedLocally = localSettings.savedAt > maxOf(remoteSettings?.savedAt ?: 0, cache.lastSettingsPushedAt)
+                // A change of this device's own: newer than what it last sent, newer than what
+                // it last took, and newer than what the server has.
+                val appSettingsChangedLocally = localSettings.savedAt > maxOf(
+                    remoteSettings?.savedAt ?: 0,
+                    cache.lastSettingsPushedAt,
+                    cache.lastSettingsPulledAt,
+                )
                 if (appSettingsChangedLocally || readerChangedLocally) {
                     val currentReader = settings.readerConfig.first()
                     val currentTts = settings.ttsConfig.first()
@@ -438,12 +529,13 @@ class SyncRepository(
                             dailyGoalMinutes = localSettings.dailyGoalMinutes,
                         ),
                     )
-                    runCatching {
-                        client.upload(path(folder, settingsName), json.encodeToString(SettingsDocument.serializer(), document).toByteArray(), "application/json")
+                    val payload = json.encodeToString(SettingsDocument.serializer(), document).toByteArray()
+                    attempt {
+                        client.upload(SyncPaths.path(folder, settingsName), payload, "application/json")
                     }.onSuccess { etag ->
                         cache.lastSettingsPushedAt = document.savedAt
                         cache.lastReaderConfigPushedAt = currentReader.savedAt
-                        cache.record(settingsName, etag, document.savedAt, -1L)
+                        cache.recordUpload(settingsName, etag, payload.size.toLong())
                         cacheDirty = true
                         settingsPushed = true
                     }.onFailure {
@@ -462,6 +554,72 @@ class SyncRepository(
             downloadedBooks = booksResult.second
         }
 
+        // ---- where the book stands on the shelf ----------------------------------------------
+        // The archive is shared: a book put away in the box on one device is put away on the
+        // other one too. Every book has one small file that says where it stands and when
+        // that was decided; when the two sides disagree, the newer moment is the right one.
+        if (rateLimitedUntil <= clock.now()) {
+            for (book in bookDao.getAll()) {
+                if (rateLimitedUntil > clock.now()) break
+                val name = SyncPaths.shelfStateFile(book.hash)
+                val remoteEntry = remoteByName[name]
+                val pushedAt = cache.shelfPushedAt[book.hash] ?: 0L
+                var remote: ShelfStateDocument? = null
+                if (remoteEntry != null && !cache.isUnchanged(name, remoteEntry.etag, remoteEntry.lastModified)) {
+                    remote = attempt {
+                        json.decodeFromString(
+                            ShelfStateDocument.serializer(),
+                            client.download(SyncPaths.path(folder, name)).toString(Charsets.UTF_8),
+                        )
+                    }.getOrElse {
+                        errors += "读取 $name 失败：${reason(it)}"
+                        recordQuotaLimit(it)
+                        null
+                    }
+                    if (remote != null) {
+                        cache.record(name, remoteEntry.etag, remoteEntry.lastModified ?: -1L, remoteEntry.size)
+                        cacheDirty = true
+                    }
+                }
+                val local = ShelfState(archived = book.isArchived, updatedAt = book.archivedAt)
+                val merged = if (remote != null) SyncMerge.mergeShelfState(local, remote) else local
+                if (merged != local) {
+                    // The other device put the book away, or took it out of the box: the same
+                    // moment decides for both, so the book follows it here too.
+                    bookDao.setArchived(listOf(book.id), merged.archived, merged.updatedAt)
+                    archivedPulled++
+                }
+                // What the server has: the file it holds, or the one this device left there last.
+                val serverAt = remote?.updatedAt ?: pushedAt
+                if (merged.updatedAt <= serverAt) {
+                    if (remote != null) cache.shelfPushedAt[book.hash] = maxOf(pushedAt, remote.updatedAt)
+                    continue
+                }
+                val document = ShelfStateDocument(
+                    bookHash = book.hash,
+                    archived = merged.archived,
+                    updatedAt = merged.updatedAt,
+                )
+                val payload = json.encodeToString(ShelfStateDocument.serializer(), document).toByteArray()
+                attempt {
+                    client.upload(SyncPaths.path(folder, name), payload, "application/json")
+                }.onSuccess { etag ->
+                    cache.recordUpload(name, etag, payload.size.toLong())
+                    cache.shelfPushedAt[book.hash] = document.updatedAt
+                    cacheDirty = true
+                    archivedPushed++
+                }.onFailure {
+                    errors += "上传 $name 失败：${reason(it)}"
+                    recordQuotaLimit(it)
+                }
+            }
+        }
+
+        // ---- the files other readers understand ---------------------------------------------
+        if (config.compatFormat && rateLimitedUntil <= clock.now()) {
+            if (syncInterop(client, folder, localBooks, errors)) cacheDirty = true
+        }
+
         if (cacheDirty) {
             cache.save(cacheFile, json)
         }
@@ -474,9 +632,119 @@ class SyncRepository(
             settingsPushed = settingsPushed,
             uploadedBooks = uploadedBooks,
             downloadedBooks = downloadedBooks,
+            archivedPushed = archivedPushed,
+            archivedPulled = archivedPulled,
             errors = errors,
         )
     }
+
+    /**
+     * Writes what other readers understand: the metadata of every book, a copy of its cover,
+     * and one catalog of the whole library.
+     *
+     * These files go into a folder of their own, next to the sync data. The format this app
+     * uses is not touched - the books stay where they are, and these files only describe them.
+     */
+    private suspend fun syncInterop(
+        client: WebDavClient,
+        folder: String,
+        localBooks: List<BookEntity>,
+        errors: MutableList<String>,
+    ): Boolean {
+        var cacheDirty = false
+        val libraryFolder = InteropLibrary.folder(folder)
+        try {
+            client.ensureDirectory(libraryFolder)
+        } catch (e: Throwable) {
+            errors += "建不出兼容文件夹：" + reason(e)
+            return false
+        }
+        val remoteNames = try {
+            client.list(libraryFolder).filterNot { it.isCollection }.map { it.name }.toSet()
+        } catch (e: Throwable) {
+            errors += "读取兼容文件夹失败：" + reason(e)
+            return false
+        }
+        val books = localBooks.filterNot { it.isArchived }.map { interopBook(it) }
+        val names = InteropLibrary.names(books)
+        for (book in books) {
+            val name = names[book.hash] ?: InteropLibrary.baseName(book)
+            val coverPath = InteropLibrary.coverPath(folder, book, name)
+            val coverName = coverPath?.substringAfterLast('/')
+            // The cover comes first: the metadata names it, and a name without a file behind it
+            // is a promise the folder cannot keep.
+            var haveCover = coverName != null && remoteNames.contains(coverName)
+            if (coverPath != null && !haveCover) {
+                val source = SyncPaths.path(folder, BookMetaDocument.BOOKS_DIR) + "/" +
+                    book.hash + ".cover" + (book.coverExtension ?: "")
+                try {
+                    val bytes = client.download(source)
+                    client.upload(coverPath, bytes, InteropLibrary.mediaType(book.coverExtension ?: ""))
+                    haveCover = true
+                    cacheDirty = true
+                } catch (e: Throwable) {
+                    // A cover that was never uploaded has nothing to copy, and nothing to say.
+                    if ((e as? WebDavException)?.isNotFound != true) {
+                        errors += "复制《" + book.title + "》的封面失败：" + reason(e)
+                    }
+                }
+            }
+            val opfPath = InteropLibrary.opfPath(folder, book, name)
+            val opfBytes = InteropLibrary.opf(book, if (haveCover) coverName else null).toByteArray(Charsets.UTF_8)
+            val opfHash = Hashing.sha256(opfBytes)
+            // A file that says the same thing is not written again: a server that counts every
+            // request should not be charged for the same words twice.
+            if (cache.interopFiles[opfPath] != opfHash || !remoteNames.contains(opfPath.substringAfterLast('/'))) {
+                try {
+                    client.upload(opfPath, opfBytes, "application/xml")
+                    cache.interopFiles[opfPath] = opfHash
+                    cacheDirty = true
+                } catch (e: Throwable) {
+                    errors += "写入 " + opfPath + " 失败：" + reason(e)
+                }
+            }
+        }
+        // The catalog says which books are in the library, so an unchanged library leaves it
+        // alone instead of writing it again on every sync.
+        val opdsPath = InteropLibrary.opdsPath(folder)
+        val opdsBytes = InteropLibrary.opds(books, names).toByteArray(Charsets.UTF_8)
+        val opdsHash = Hashing.sha256(opdsBytes)
+        if (cache.interopFiles[opdsPath] != opdsHash || !remoteNames.contains(InteropLibrary.OPDS_NAME)) {
+            try {
+                client.upload(opdsPath, opdsBytes, "application/atom+xml;profile=opds-catalog")
+                cache.interopFiles[opdsPath] = opdsHash
+                cacheDirty = true
+            } catch (e: Throwable) {
+                errors += "写入 " + opdsPath + " 失败：" + reason(e)
+            }
+        }
+        return cacheDirty
+    }
+
+    /** The book as the compatibility files describe it. */
+    private fun interopBook(book: BookEntity): InteropBook = InteropBook(
+        hash = book.hash,
+        title = book.title,
+        author = book.author,
+        fileExtension = File(book.filePath).extension.takeIf { it.isNotBlank() }?.let { ".$it" }
+            ?: ".${book.format.lowercase()}",
+        language = book.language,
+        publisher = book.publisher,
+        description = book.description,
+        publishDate = book.publishDate,
+        isbn = book.isbn,
+        subjects = decodeSubjects(book.subjectsJson),
+        seriesName = book.seriesName,
+        seriesIndex = book.seriesIndex,
+        coverExtension = book.coverPath
+            ?.let { File(it).extension.takeIf { extension -> extension.isNotBlank() } }
+            ?.let { ".$it" },
+        addedAt = book.addedAt,
+    )
+
+    /** The subjects of a book, as they were written down. */
+    private fun decodeSubjects(text: String): List<String> =
+        runCatching { json.decodeFromString<List<String>>(text) }.getOrDefault(emptyList())
 
     private suspend fun syncBooksBlocking(
         client: WebDavClient,
@@ -494,6 +762,8 @@ class SyncRepository(
         val remoteBooksByName = try {
             client.ensureDirectory(booksFolder)
             client.list(booksFolder).filterNot { it.isCollection }.associateBy { it.name }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             errors += "访问远端书库目录失败：${reason(e)}"
             return 0 to 0
@@ -516,7 +786,7 @@ class SyncRepository(
             val coverExt = coverFile?.extension?.takeIf { it.isNotBlank() }?.let { ".$it" }
             val coverFileName = if (coverExt != null) "${book.hash}.cover$coverExt" else null
 
-            val uploadOk = runCatching {
+            val uploadOk = attempt {
                 client.upload("$booksFolder/$bookFileName", localFile, "application/octet-stream")
                 if (coverFile != null && coverFileName != null && coverFileName !in remoteBooksByName) {
                     runCatching { client.upload("$booksFolder/$coverFileName", coverFile, "image/*") }
@@ -561,9 +831,9 @@ class SyncRepository(
         for ((name, entry) in remoteBooksByName) {
             if (rateLimitedUntil > clock.now()) break
             if (!name.endsWith(BookMetaDocument.SUFFIX)) continue
-            if (cache.isUnchanged("$booksFolder/$name", entry)) continue
+            if (cache.isUnchanged("$booksFolder/$name", entry.etag, entry.lastModified)) continue
 
-            val meta = runCatching {
+            val meta = attempt {
                 json.decodeFromString(BookMetaDocument.serializer(), client.download("$booksFolder/$name").toString(Charsets.UTF_8))
             }.getOrElse {
                 errors += "读取书籍元数据 $name 失败：${reason(it)}"
@@ -581,8 +851,8 @@ class SyncRepository(
             val remoteBookName = meta.bookHash + meta.fileExtension
             if (remoteBookName !in remoteBooksByName) continue
 
-            val tempBook = runCatching { bookStorage.newTempFile(meta.fileExtension) }.getOrNull() ?: continue
-            val downloadedOk = runCatching {
+            val tempBook = attempt { bookStorage.newTempFile(meta.fileExtension) }.getOrNull() ?: continue
+            val downloadedOk = attempt {
                 client.downloadTo("$booksFolder/$remoteBookName", tempBook)
                 val published = bookStorage.publish(tempBook, meta.bookHash, meta.fileExtension)
 
@@ -593,7 +863,7 @@ class SyncRepository(
                     if (remoteCoverName in remoteBooksByName) {
                         val tempCover = runCatching { bookStorage.newTempFile(coverExt) }.getOrNull()
                         if (tempCover != null) {
-                            runCatching {
+                            attempt {
                                 client.downloadTo("$booksFolder/$remoteCoverName", tempCover)
                                 val targetCover = bookStorage.coverFile(meta.bookHash, coverExt)
                                 bookStorage.place(tempCover, targetCover)
@@ -676,27 +946,10 @@ class SyncRepository(
         if (remote == null) {
             return MergeResult(localHighlights, localBookmarks, changed = false, updatedAt = localHighlights.maxOfOrNull { it.updatedAt } ?: 0)
         }
-        val remoteHighlights = remote.highlights.map { it.copy(id = 0, bookId = bookId) }
-        val byRange = LinkedHashMap<String, Highlight>()
-        for (highlight in localHighlights + remoteHighlights) {
-            val key = "${highlight.chapterIndex}:${highlight.startChar}:${highlight.endChar}"
-            val existing = byRange[key]
-            if (existing == null || highlight.updatedAt > existing.updatedAt) byRange[key] = highlight
-        }
-        val highlights = byRange.values.sortedWith(compareBy({ it.chapterIndex }, { it.startChar }))
-
-        val remoteBookmarks = remote.bookmarks.map { it.copy(id = 0, bookId = bookId) }
-        val byPlace = LinkedHashMap<Long, Bookmark>()
-        for (bookmark in localBookmarks + remoteBookmarks) {
-            val key = (bookmark.chapterIndex.toLong() shl 32) or (bookmark.charOffset.toLong() and 0xFFFFFFFFL)
-            val existing = byPlace[key]
-            if (existing == null || bookmark.createdAt < existing.createdAt) byPlace[key] = bookmark
-        }
-        val bookmarks = byPlace.values.sortedWith(compareBy({ it.chapterIndex }, { it.charOffset }))
-
-        val sortedLocalHighlights = localHighlights.sortedWith(compareBy({ it.chapterIndex }, { it.startChar }))
-        val sortedLocalBookmarks = localBookmarks.sortedWith(compareBy({ it.chapterIndex }, { it.charOffset }))
-        val changed = highlights != sortedLocalHighlights || bookmarks != sortedLocalBookmarks
+        val highlights = SyncMerge.mergeHighlights(localHighlights, remote.highlights)
+        val bookmarks = SyncMerge.mergeBookmarks(localBookmarks, remote.bookmarks)
+        val changed = !SyncMerge.sameHighlights(highlights, SyncMerge.sortedHighlights(localHighlights)) ||
+            !SyncMerge.sameBookmarks(bookmarks, SyncMerge.sortedBookmarks(localBookmarks))
         return MergeResult(highlights, bookmarks, changed, maxOf(remote.updatedAt, highlights.maxOfOrNull { it.updatedAt } ?: 0))
     }
 
@@ -733,61 +986,10 @@ class SyncRepository(
         }
     }
 
-    private fun folder(config: WebDavConfig): String = config.remoteDir.trim('/')
-
-    private fun path(folder: String, name: String): String = if (folder.isEmpty()) name else "$folder/$name"
-
-    @Serializable
-    private data class CachedRemoteMeta(
-        val etag: String? = null,
-        val lastModified: Long = -1L,
-        val size: Long = -1L,
-    )
-
-    @Serializable
-    private data class SyncCache(
-        val files: MutableMap<String, CachedRemoteMeta> = mutableMapOf(),
-        val uploadedBookHashes: MutableSet<String> = mutableSetOf(),
-        var lastSettingsPushedAt: Long = 0L,
-        var lastReaderConfigPushedAt: Long = 0L,
-    ) {
-        fun isUnchanged(key: String, entry: RemoteEntry): Boolean {
-            val prev = files[key] ?: return false
-            if (!entry.etag.isNullOrBlank() && !prev.etag.isNullOrBlank()) {
-                return entry.etag == prev.etag
-            }
-            return entry.size >= 0 && entry.size == prev.size && entry.lastModified == prev.lastModified
-        }
-
-        fun record(key: String, etag: String?, lastModified: Long, size: Long) {
-            val existing = files[key]
-            files[key] = CachedRemoteMeta(
-                etag = etag ?: existing?.etag,
-                lastModified = if (lastModified >= 0) lastModified else (existing?.lastModified ?: -1L),
-                size = if (size >= 0) size else (existing?.size ?: -1L),
-            )
-        }
-
-        fun save(file: File?, json: Json) {
-            if (file == null) return
-            runCatching {
-                file.parentFile?.mkdirs()
-                file.writeText(json.encodeToString(serializer(), this))
-            }
-        }
-
-        companion object {
-            fun load(file: File?, json: Json): SyncCache {
-                if (file == null || !file.isFile) return SyncCache()
-                return runCatching {
-                    json.decodeFromString(serializer(), file.readText())
-                }.getOrDefault(SyncCache())
-            }
-        }
-    }
-
     companion object {
         const val DEFAULT_DEBOUNCE_MILLIS = 4_000L
+        /** No automatic sync waits less than this, however urgent the change was. */
+        const val MIN_DEBOUNCE_MILLIS = 500L
         const val URGENT_DEBOUNCE_MILLIS = 1_500L
         const val MIN_AUTO_SYNC_INTERVAL_MILLIS = 15_000L
         private const val RATE_LIMIT_COOLDOWN_MILLIS = 60_000L

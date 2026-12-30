@@ -132,16 +132,23 @@ fun ReaderRoute(
         factory = ReaderViewModel.Factory(graph, bookId),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
-    BackHandler(onBack = onBack)
+    // Whether the reader is on its way out. The screen behind it has the system bar, so the
+    // bar is put back as soon as the reader is left - and not taken away again on the way.
+    var leaving by remember { mutableStateOf(false) }
+    val leave = {
+        leaving = true
+        onBack()
+    }
+    BackHandler(onBack = leave)
 
     Box(modifier.fillMaxSize().background(state.palette.background)) {
         ReaderScreen(
             state = state,
             viewModel = viewModel,
-            onBack = onBack,
+            onBack = leave,
             onOpenSettings = onOpenSettings,
             onContentReady = onContentReady,
-            moving = moving,
+            moving = { leaving || moving() },
         )
     }
 }
@@ -242,8 +249,10 @@ fun ReaderScreen(
     }
 
     // The page is the whole screen; the system bar is shown only if the reader asked for it or
-    // the bars are open, and its icons follow the paper colour.
-    val showSystemBar = state.showBars || state.config.showStatusBar
+    // the bars are open, and its icons follow the paper colour. While the book is on its way -
+    // opening or closing - the bar stays as the shelf has it: the shelf is still on screen
+    // behind the cover, and taking the bar away would lift everything under the cover.
+    val showSystemBar = state.showBars || state.config.showStatusBar || moving()
     DisposableEffect(showSystemBar, state.palette.isDark) {
         val window = context.findActivity()?.window
         if (window != null) {

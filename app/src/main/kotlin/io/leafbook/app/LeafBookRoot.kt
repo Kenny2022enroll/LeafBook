@@ -44,6 +44,7 @@ import io.leafbook.feature.settings.SettingsRoute
 import io.leafbook.feature.stats.StatsRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -211,28 +212,30 @@ fun LeafBookRoot(
         val webDav = graph.settings.webDavConfig.first()
         val appSettings = graph.settings.settings.first()
         if (appSettings.autoSyncEnabled && webDav.isConfigured) {
-            withContext(Dispatchers.IO) { runCatching { graph.sync.syncNow() } }
+            withContext(Dispatchers.IO) { graph.sync.syncNow() }
         }
     }
 
-    // Real-time debounced sync when settings or book list change.
+    // Real-time debounced sync when settings or book list change. The first thing each of
+    // these flows says is the state as it was when the app opened, and that is not a change:
+    // syncing it would only repeat the sync that has just been done.
     LaunchedEffect(Unit) {
-        graph.settings.settings.collect {
+        graph.settings.settings.drop(1).collect {
             graph.sync.scheduleSync()
         }
     }
     LaunchedEffect(Unit) {
-        graph.settings.readerConfig.collect {
+        graph.settings.readerConfig.drop(1).collect {
             graph.sync.scheduleSync()
         }
     }
     LaunchedEffect(Unit) {
-        graph.settings.ttsConfig.collect {
+        graph.settings.ttsConfig.drop(1).collect {
             graph.sync.scheduleSync()
         }
     }
     LaunchedEffect(Unit) {
-        graph.books.observeShelf().collect {
+        graph.books.observeShelf().drop(1).collect {
             graph.sync.scheduleSync()
         }
     }

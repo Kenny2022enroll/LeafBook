@@ -21,6 +21,7 @@ class MemorySettingsStore(
     ttsConfig: TtsConfig = TtsConfig(),
     aiConfig: AiConfig = AiConfig(),
     webDavConfig: WebDavConfig = WebDavConfig(),
+    webPairingCode: String = "",
     entitlement: Entitlement = Entitlement(),
 ) : SettingsStore {
     private val mutex = Mutex()
@@ -30,6 +31,7 @@ class MemorySettingsStore(
     private val ttsConfigState = MutableStateFlow(ttsConfig)
     private val aiConfigState = MutableStateFlow(aiConfig)
     private val webDavConfigState = MutableStateFlow(webDavConfig)
+    private val webPairingCodeState = MutableStateFlow(webPairingCode)
     private val entitlementState = MutableStateFlow(entitlement)
 
     override val settings: Flow<AppSettings> get() = settingsState
@@ -37,6 +39,7 @@ class MemorySettingsStore(
     override val ttsConfig: Flow<TtsConfig> get() = ttsConfigState
     override val aiConfig: Flow<AiConfig> get() = aiConfigState
     override val webDavConfig: Flow<WebDavConfig> get() = webDavConfigState
+    override val webPairingCode: Flow<String> get() = webPairingCodeState
     override val entitlement: Flow<Entitlement> get() = entitlementState
 
     override suspend fun updateSettings(transform: (AppSettings) -> AppSettings) = update(settingsState, transform)
@@ -44,6 +47,7 @@ class MemorySettingsStore(
     override suspend fun updateTtsConfig(transform: (TtsConfig) -> TtsConfig) = update(ttsConfigState, transform)
     override suspend fun updateAiConfig(transform: (AiConfig) -> AiConfig) = update(aiConfigState, transform)
     override suspend fun updateWebDavConfig(transform: (WebDavConfig) -> WebDavConfig) = update(webDavConfigState, transform)
+    override suspend fun updateWebPairingCode(code: String) = update(webPairingCodeState) { code }
     override suspend fun updateEntitlement(transform: (Entitlement) -> Entitlement) = update(entitlementState, transform)
 
     private suspend fun <T> update(state: MutableStateFlow<T>, transform: (T) -> T) {

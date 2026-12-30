@@ -7,7 +7,9 @@ import androidx.lifecycle.viewModelScope
 import io.leafbook.core.common.AppResult
 import io.leafbook.core.common.log.AppLog
 import io.leafbook.core.data.AppGraph
-import io.leafbook.core.data.SyncOutcome
+import io.leafbook.core.sync.SyncOutcome
+import io.leafbook.core.sync.SyncStatus
+import io.leafbook.core.web.WebReaderState
 import io.leafbook.core.model.AiConfig
 import io.leafbook.core.model.AppSettings
 import io.leafbook.core.model.ShelfEntry
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
@@ -34,6 +37,12 @@ data class SettingsUiState(
     val testingWebDav: Boolean = false,
     val testingAi: Boolean = false,
     val syncing: Boolean = false,
+    /** How the last automatic sync stood. */
+    val syncStatus: SyncStatus = SyncStatus.Idle,
+    /** What the web reader this phone serves is doing. */
+    val webServer: WebReaderState = WebReaderState(),
+    /** The code a device has to present to reach the web reader. */
+    val pairingCode: String = "",
     val versionName: String = "",
 )
 
@@ -70,6 +79,9 @@ class SettingsViewModel(
         busy,
         graph.books.observeCount(),
         graph.books.observeShelf(),
+        graph.sync.status,
+        graph.web.state,
+        graph.settings.webPairingCode,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val settings = values[0] as AppSettings
@@ -81,6 +93,11 @@ class SettingsViewModel(
         val count = values[4] as Int
         @Suppress("UNCHECKED_CAST")
         val shelf = values[5] as List<ShelfEntry>
+        val syncStatus = values[6] as SyncStatus
+        @Suppress("UNCHECKED_CAST")
+        val webServer = values[7] as WebReaderState
+        @Suppress("UNCHECKED_CAST")
+        val pairingCode = values[8] as String
         SettingsUiState(
             settings = settings,
             webDav = webDav,
@@ -91,6 +108,9 @@ class SettingsViewModel(
             testingWebDav = work.testingWebDav,
             testingAi = work.testingAi,
             syncing = work.syncing,
+            syncStatus = syncStatus,
+            webServer = webServer,
+            pairingCode = pairingCode,
             versionName = versionName,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState(versionName = versionName))
@@ -132,6 +152,56 @@ class SettingsViewModel(
         webDavSave?.join()
     }
 
+    /**
+     * Turns the compatibility format on or off, and syncs right away.
+     *
+     * The files other readers understand only reach the server through a sync, so waiting for
+     * the next one would leave the reader wondering whether the switch did anything.
+     */
+    fun setCompatFormat(on: Boolean) {
+        if (busy.value.syncing) return
+        viewModelScope.launch {
+            // A password that was typed a moment ago has to reach the server before the sync,
+            // or the sync is refused for the wrong reason.
+            awaitWebDavSave()
+            graph.settings.updateWebDavConfig { it.copy(compatFormat = on) }
+            val config = graph.settings.webDavConfig.first()
+            if (!config.isConfigured) {
+                events.send(SettingsEvent.Message("填好服务器地址之后，这些文件才会写上去"))
+                return@launch
+            }
+            busy.value = busy.value.copy(syncing = true)
+            when (val result = graph.sync.syncNow()) {
+                is AppResult.Success -> events.send(SettingsEvent.Message("兼容格式已" + if (on) "打开" else "关闭"))
+                is AppResult.Failure -> events.send(SettingsEvent.Message(result.message ?: "同步失败"))
+            }
+            busy.value = busy.value.copy(syncing = false)
+        }
+    }
+
+    /**
+     * Turns the web reader on or off.
+     *
+     * The switch decides about the service that serves the web reader; the service is what
+     * keeps it alive while the phone is doing something else.
+     */
+    fun setWebServerEnabled(on: Boolean) {
+        viewModelScope.launch { graph.settings.updateSettings { it.copy(webServerEnabled = on) } }
+    }
+
+    /** Sets the code a device has to present to reach the web reader. */
+    fun setPairingCode(code: String) {
+        viewModelScope.launch { graph.settings.updateWebPairingCode(code.trim()) }
+    }
+
+    /** A new code, for when the old one is in the hands of someone else. */
+    fun newPairingCode() {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val random = Random.Default
+        val code = (1..6).map { alphabet[random.nextInt(alphabet.length)] }.joinToString("")
+        setPairingCode(code)
+    }
+
     fun updateAi(transform: (AiConfig) -> AiConfig) {
         viewModelScope.launch { graph.settings.updateAiConfig(transform) }
     }
@@ -171,6 +241,8 @@ class SettingsViewModel(
             if (outcome.downloadedProgress > 0) add("拉取 ${outcome.downloadedProgress} 本进度")
             if (outcome.uploadedProgress > 0) add("上传 ${outcome.uploadedProgress} 本进度")
             if (outcome.mergedMarks > 0) add("合并 ${outcome.mergedMarks} 本书的标记")
+            if (outcome.archivedPulled > 0) add("取回 ${outcome.archivedPulled} 本归档")
+            if (outcome.archivedPushed > 0) add("归档 ${outcome.archivedPushed} 本书")
             if (outcome.settingsPulled) add("设置已更新")
             if (outcome.settingsPushed && !outcome.settingsPulled) add("设置已上传")
             // Every failure says which file and why: "2 个文件失败" is not something to act on.

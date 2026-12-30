@@ -23,6 +23,10 @@ interface SettingsStore {
 
     /** The password comes back decrypted. */
     val webDavConfig: Flow<WebDavConfig>
+
+    /** The code a device has to present to reach the web reader; empty when there is none. */
+    val webPairingCode: Flow<String>
+
     val entitlement: Flow<Entitlement>
 
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings)
@@ -30,6 +34,10 @@ interface SettingsStore {
     suspend fun updateTtsConfig(transform: (TtsConfig) -> TtsConfig)
     suspend fun updateAiConfig(transform: (AiConfig) -> AiConfig)
     suspend fun updateWebDavConfig(transform: (WebDavConfig) -> WebDavConfig)
+
+    /** Stores the code a device has to present to reach the web reader. */
+    suspend fun updateWebPairingCode(code: String)
+
     suspend fun updateEntitlement(transform: (Entitlement) -> Entitlement)
 }
 

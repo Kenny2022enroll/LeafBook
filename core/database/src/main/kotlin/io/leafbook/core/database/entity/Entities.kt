@@ -1,5 +1,6 @@
 package io.leafbook.core.database.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -35,6 +36,13 @@ data class BookEntity(
     val addedAt: Long,
     val lastReadAt: Long,
     val isArchived: Boolean,
+    /**
+     * The moment the book was put away in the box, or taken out of it.
+     *
+     * Zero for a book that was never put away: there is no moment to speak of then.
+     */
+    @ColumnInfo(defaultValue = "0")
+    val archivedAt: Long = 0,
 )
 
 @Entity(

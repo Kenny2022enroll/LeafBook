@@ -1,8 +1,5 @@
-package io.leafbook.core.data
+package io.leafbook.core.model
 
-import io.leafbook.core.model.BookSort
-import io.leafbook.core.model.BookSortField
-import io.leafbook.core.model.ShelfEntry
 import java.text.Collator
 import java.util.Locale
 
@@ -26,6 +23,40 @@ object ShelfOrder {
     fun sort(entries: List<ShelfEntry>, sort: BookSort, collator: Collator = defaultCollator()): List<ShelfEntry> {
         if (entries.size < 2) return entries
         return entries.sortedWith(comparator(sort, collator))
+    }
+
+    /**
+     * The shelf as the reader has arranged it by hand.
+     *
+     * The books in [manual] come first, in the order they were put down; the books that are not
+     * in it keep the order they had. The reader's own arrangement wins over any sorting.
+     */
+    fun applyManual(entries: List<ShelfEntry>, manual: List<Long>): List<ShelfEntry> {
+        if (manual.isEmpty() || entries.size < 2) return entries
+        val rank = HashMap<Long, Int>(manual.size)
+        manual.forEachIndexed { index, id -> rank.putIfAbsent(id, index) }
+        // The sort is stable, so the books that were not put down by hand keep their places.
+        return entries.sortedBy { rank[it.book.id] ?: Int.MAX_VALUE }
+    }
+
+    /**
+     * Where a book goes when the reader puts it down.
+     *
+     * [full] is the whole shelf in the order it stands now, [visible] the part of it the reader
+     * is looking at, and [dropIndex] the place in that part where the book is put down. The books
+     * that are not on show keep the places they had.
+     */
+    fun placeBook(full: List<Long>, visible: List<Long>, bookId: Long, dropIndex: Int): List<Long> {
+        val rest = full.filter { it != bookId }
+        val shown = visible.filter { it != bookId }
+        if (shown.isEmpty()) return rest + bookId
+        val index = dropIndex.coerceIn(0, shown.size)
+        val anchor = shown.getOrNull(index)
+        val at = anchor?.let { rest.indexOf(it) } ?: -1
+        if (at >= 0) return rest.toMutableList().apply { add(at, bookId) }
+        // Put down at the end of what the reader can see: right after the last book on show.
+        val after = rest.indexOf(shown.last())
+        return if (after >= 0) rest.toMutableList().apply { add(after + 1, bookId) } else rest + bookId
     }
 
     /**

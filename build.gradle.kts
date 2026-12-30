@@ -87,10 +87,13 @@ subprojects {
     }
 
     plugins.withId("org.jetbrains.kotlin.plugin.compose") {
-        extensions.configure<KotlinAndroidProjectExtension> {
-            compilerOptions {
-                freeCompilerArgs.addAll(composeOptInArgs)
-            }
+        // The Compose plugin is applied by the Android modules; looking the extension up by
+        // type keeps this working for a module that is not an Android one.
+        extensions.findByType(KotlinAndroidProjectExtension::class.java)?.compilerOptions?.let { options ->
+            options.freeCompilerArgs.addAll(composeOptInArgs)
+        }
+        extensions.findByType(KotlinJvmProjectExtension::class.java)?.compilerOptions?.let { options ->
+            options.freeCompilerArgs.addAll(composeOptInArgs)
         }
     }
 

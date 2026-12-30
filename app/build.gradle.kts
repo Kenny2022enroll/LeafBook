@@ -60,6 +60,7 @@ dependencies {
     implementation(projects.core.common)
     implementation(projects.core.model)
     implementation(projects.core.data)
+    implementation(projects.core.web)
     implementation(projects.core.ui)
     implementation(projects.core.tts)
     implementation(projects.feature.bookshelf)

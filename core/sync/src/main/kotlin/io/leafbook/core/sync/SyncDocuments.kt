@@ -1,9 +1,9 @@
-package io.leafbook.core.data.sync
+package io.leafbook.core.sync
 
 import io.leafbook.core.model.Bookmark
+import io.leafbook.core.model.BookSort
 import io.leafbook.core.model.Highlight
 import io.leafbook.core.model.ReaderConfig
-import io.leafbook.core.model.BookSort
 import io.leafbook.core.model.TtsConfig
 import kotlinx.serialization.Serializable
 
@@ -26,6 +26,13 @@ data class ProgressDocument(
     val percent: Float,
     val updatedAt: Long,
     val isFinished: Boolean = false,
+    /**
+     * How other readers may call this book.
+     *
+     * They are written here so that a position can be recognised by another app later on, and
+     * so that a device which knows only one of the two ways can still be understood.
+     */
+    val documentIds: ReaderDocumentIds? = null,
 ) {
     companion object {
         const val VERSION = 1
@@ -45,6 +52,26 @@ data class AnnotationsDocument(
     companion object {
         const val VERSION = 1
         const val SUFFIX = ".marks.json"
+    }
+}
+
+/**
+ * Where the book with [bookHash] stands on the shelf.
+ *
+ * The archive is shared: a book put away in the box on one device is put away on the other
+ * one too. The moment it happened travels with it, so that two devices that changed it at
+ * different times can settle on the newer one.
+ */
+@Serializable
+data class ShelfStateDocument(
+    val version: Int = VERSION,
+    val bookHash: String,
+    val archived: Boolean = false,
+    val updatedAt: Long = 0,
+) {
+    companion object {
+        const val VERSION = 1
+        const val SUFFIX = ".shelf.json"
     }
 }
 
