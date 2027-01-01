@@ -15,6 +15,10 @@ data class WebBook(
     val sizeBytes: Long,
     val fileName: String,
     val chapterCount: Int = 0,
+    /** The characters in the book, so that a position can be turned into a share of it. */
+    val totalChars: Long = 0,
+    /** Whether the book is counted in pages rather than in characters. */
+    val countedInPages: Boolean = false,
 )
 
 /**

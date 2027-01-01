@@ -1,9 +1,11 @@
 package io.leafbook.core.web
 
 import io.leafbook.core.common.io.Hashing
+import io.leafbook.core.model.BookMeasure
 import io.leafbook.core.model.Highlight
 import io.leafbook.core.model.HighlightColor
 import io.leafbook.core.model.HighlightStyle
+import io.leafbook.core.parser.BookDocumentFactory
 import io.leafbook.core.sync.AnnotationsDocument
 import io.leafbook.core.sync.ProgressDocument
 import kotlinx.coroutines.runBlocking
@@ -38,6 +40,7 @@ class WebApiTest {
                     format = "txt",
                     sizeBytes = file.length(),
                     fileName = file.name,
+                    totalChars = file.length(),
                 )
             }
             .orEmpty()
@@ -138,13 +141,70 @@ class WebApiTest {
         val source = source()
         val hash = Hashing.sha256(File(source.folder, "book.txt").readBytes())
 
-        val response = put(api(source), "/api/book/" + hash + "/progress", "{\"chapterIndex\": 3, \"charOffset\": 120, \"percent\": 0.4}")
+        val response = put(api(source), "/api/book/" + hash + "/progress", "{\"chapterIndex\": 0, \"charOffset\": 5, \"percent\": 0.4}")
 
         assertEquals(200, response.status)
         val document = source.progress[hash]
-        assertEquals(3, document?.chapterIndex)
-        assertEquals(120, document?.charOffset)
-        assertEquals(0.4f, document?.percent)
+        assertEquals(0, document?.chapterIndex)
+        assertEquals(5, document?.charOffset)
+        // The phone counts the position itself: the share the browser reported is not taken
+        // for the truth.
+        assertTrue(document?.percent != 0.4f, "浏览器报的数字被照抄了")
+    }
+
+    @Test
+    fun `a position older than the one on the phone does not take its place`() {
+        val source = source()
+        val hash = Hashing.sha256(File(source.folder, "book.txt").readBytes())
+        // The phone holds a position that is newer than anything the browser can report.
+        source.progress[hash] = ProgressDocument(
+            bookHash = hash,
+            chapterIndex = 9,
+            charOffset = 900,
+            percent = 0.9f,
+            updatedAt = System.currentTimeMillis() + 60_000,
+        )
+
+        val response = put(api(source), "/api/book/" + hash + "/progress", "{\"chapterIndex\": 3, \"charOffset\": 120, \"percent\": 0.4}")
+
+        assertEquals(200, response.status)
+        assertEquals(9, source.progress[hash]?.chapterIndex, "旧的位置把新的盖掉了")
+        assertEquals(900, source.progress[hash]?.charOffset)
+    }
+
+    @Test
+    fun `the book says how it is counted, and the phone counts the position itself`() {
+        val source = source()
+        val hash = Hashing.sha256(File(source.folder, "book.txt").readBytes())
+
+        val book = get(api(source), "/api/book/" + hash)
+        val payload = json.decodeFromString(BookPayload.serializer(), book.body.toString(Charsets.UTF_8))
+        assertEquals(payload.chapterCount, payload.basis.charsBefore.size, "每一章都要说得出前面有多少字")
+        assertTrue(payload.basis.totalChars > 0, "全书有多少字也要说得清")
+
+        // The browser reports a position and a share of its own; the phone counts the position
+        // itself, so that both say the same thing.
+        put(api(source), "/api/book/" + hash + "/progress", "{\"chapterIndex\": 0, \"charOffset\": 5, \"percent\": 0.99}")
+
+        val stored = source.progress[hash]!!
+        assertTrue(stored.percent < 0.99f, "浏览器报的数字被照抄了")
+
+        // The number the phone wrote is the number the app itself would write.
+        val file = File(source.folder, "book.txt")
+        val document = BookDocumentFactory.open(file, fileName = "book.txt")
+        try {
+            val sizes = document.metadata.chapterSizes.takeIf { it.size == document.chapterCount }
+                ?: List(document.chapterCount) { document.chapterSize(it) }
+            val measure = BookMeasure(sizes, totalChars = file.length(), pageMeasured = false)
+            assertEquals(
+                measure.fraction(0, 5),
+                stored.percent,
+                0.0001f,
+                "手机和浏览器算的不是同一个数",
+            )
+        } finally {
+            document.close()
+        }
     }
 
     @Test

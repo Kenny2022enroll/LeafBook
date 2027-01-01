@@ -13,10 +13,14 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Enum values are read back by name from the database and from sync documents.
+# Enum values are read back by name from the database and from sync documents. The names
+# themselves have to stay as they are: a release build that shortens them writes a name the
+# next build cannot read back. A book stored as "EPUB" by one build comes back as something
+# else by the next, and it turns into plain text that cannot be opened.
 -keepclassmembers enum io.leafbook.** {
     public static **[] values();
     public static ** valueOf(java.lang.String);
+    public static ** *;
 }
 
 # OkHttp, when the network module is part of a release build.

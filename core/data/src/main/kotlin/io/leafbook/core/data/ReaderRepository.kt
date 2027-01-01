@@ -167,8 +167,17 @@ class ReaderRepository(
         charOffset: Int,
         percent: Float,
         isFinished: Boolean,
+        /**
+         * The moment the position was reported, when it comes from somewhere else.
+         *
+         * The moment it is written down is not the same thing: a write takes a moment, and a
+         * position that is stamped later than the one that follows it cannot be told from an
+         * older one. The position that came from the web reader keeps the moment it was
+         * reported, so that the next one can be compared with it.
+         */
+        updatedAt: Long = clock.now(),
     ) {
-        val now = clock.now()
+        val now = updatedAt
         progressDao.upsert(
             ReadingProgress(
                 bookId = bookId,

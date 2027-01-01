@@ -184,6 +184,41 @@ class SyncRepositoryTest {
     }
 
     @Test
+    fun anOlderPositionDoesNotPushTheNewerOneBack() = runBlocking {
+        // A reads to chapter 2 and has not synced yet.
+        val a = device(savedAt = 1_000)
+        val bookA = seedBook(a.db)
+        a.db.progressDao.upsert(ProgressEntity(bookA, 2, 100, 0.4f, 900, false))
+        a.db.syncStateDao.mark(bookA, progress = true)
+
+        // B reads further and syncs first: the server holds the further position.
+        val b = device()
+        val bookB = seedBook(b.db)
+        b.clock.value = 1_500
+        b.db.progressDao.upsert(ProgressEntity(bookB, 6, 50, 0.8f, 1_400, false))
+        b.db.syncStateDao.mark(bookB, progress = true)
+        b.sync.syncNow()
+
+        // A syncs now. Its own position is the older one, and it must not be sent: the newer
+        // position on the server would be lost, and the other device would read it back.
+        a.clock.value = 2_000
+        val outcome = a.sync.syncNow()
+        assertTrue(outcome is io.leafbook.core.common.AppResult.Success, "sync failed: $outcome")
+        val value = (outcome as io.leafbook.core.common.AppResult.Success).value
+        assertEquals(0, value.uploadedProgress, "the older position was sent to the server")
+        assertEquals(1, value.downloadedProgress, "the newer position was not taken")
+
+        val remote = dav.files().entries.first { it.key.endsWith(".progress.json") }.value.toString(Charsets.UTF_8)
+        assertTrue(remote.contains("\"updatedAt\":1400"), remote)
+
+        val progress = a.db.progressDao.get(bookA)!!
+        assertEquals(6, progress.chapterIndex)
+        assertEquals(50, progress.charOffset)
+        assertEquals(1_400L, progress.updatedAt, "the moment of the newer position is kept")
+        assertEquals(false, a.db.syncStateDao.get(bookA)?.progressDirty, "the older position is still waiting to be sent")
+    }
+
+    @Test
     fun aSyncThatCannotReachTheServerReportsWhyInsteadOfThrowing() = runBlocking {
         val device = device()
         seedBook(device.db)

@@ -37,7 +37,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Opening a book file from a file manager, browser or chat app. -->
+            <!-- Opening a book file from a file manager, browser or chat app. Only the
+                 formats this build can read are listed: the app offers itself for a file it
+                 would then refuse to open. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -45,13 +47,12 @@
                 <data android:scheme="content" />
                 <data android:scheme="file" />
                 <data android:mimeType="application/epub+zip" />
-                <data android:mimeType="application/pdf" />
-                <data android:mimeType="application/x-mobipocket-ebook" />
-                <data android:mimeType="application/vnd.amazon.mobi8-ebook" />
                 <data android:mimeType="application/x-fictionbook" />
                 <data android:mimeType="application/vnd.comicbook+zip" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
                 <data android:mimeType="text/plain" />
                 <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/html" />
             </intent-filter>
         </activity>
         <!-- The web reader the phone serves to the other devices in the same network. -->

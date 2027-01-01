@@ -28,15 +28,21 @@ class LeafBookApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        if (BuildConfig.DEBUG) {
-            AppLog.sink = LogSink { level, tag, message, error ->
-                when (level) {
-                    LogLevel.DEBUG -> Log.d(tag, message, error)
-                    LogLevel.INFO -> Log.i(tag, message, error)
-                    LogLevel.WARN -> Log.w(tag, message, error)
-                    LogLevel.ERROR -> Log.e(tag, message, error)
-                }
+        // The lines go to the system's log, where a person with a cable can read them. A
+        // release build that says nothing when something goes wrong leaves the reader with a
+        // message and no way of finding out what happened.
+        AppLog.sink = LogSink { level, tag, message, error ->
+            when (level) {
+                LogLevel.DEBUG -> Log.d(tag, message, error)
+                LogLevel.INFO -> Log.i(tag, message, error)
+                LogLevel.WARN -> Log.w(tag, message, error)
+                LogLevel.ERROR -> Log.e(tag, message, error)
             }
+        }
+        if (!BuildConfig.DEBUG) {
+            // The debug lines are for the development of the app itself; the rest is worth
+            // keeping, because that is where a failure says what went wrong.
+            AppLog.minLevel = LogLevel.INFO
         }
         graph = AppGraph.create(this, debug = BuildConfig.DEBUG)
     }

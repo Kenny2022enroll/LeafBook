@@ -37,6 +37,9 @@ class PhoneBookSource(
                 sizeBytes = book.sizeBytes,
                 fileName = originalNameOf(book),
                 chapterCount = book.chapterCount,
+                totalChars = book.totalChars,
+                // A comic is counted in pages: its chapters are the pages.
+                countedInPages = !book.format.isReflowable,
             )
         }
 
@@ -75,6 +78,8 @@ class PhoneBookSource(
             charOffset = document.charOffset,
             percent = document.percent,
             isFinished = document.isFinished,
+            // The moment the position was reported, not the moment it was written down.
+            updatedAt = document.updatedAt,
         )
     }
 

@@ -1,5 +1,6 @@
 package io.leafbook.core.web
 
+import io.leafbook.core.model.BookMeasure
 import io.leafbook.core.model.ContentBlock
 import io.leafbook.core.model.ReaderThemes
 import io.leafbook.core.sync.AnnotationsDocument
@@ -50,6 +51,9 @@ class WebApi(
 
     /** What is known about the books, so that the source is not asked again for nothing. */
     private val knownBooks = HashMap<String, WebBook>()
+
+    /** How far into a book a position is, by book: kept so that it is not built again. */
+    private val measures = HashMap<String, BookMeasure>()
 
     /** The answer to [request]. */
     suspend fun handle(request: WebRequest): WebResponse {
@@ -165,6 +169,7 @@ class WebApi(
             chapters = document.chapterTitles.mapIndexed { index, title -> ChapterSummary(index, title) },
             toc = document.toc.map { TocEntryPayload(it.title, it.chapterIndex, it.charOffset, it.level) },
             themes = themes(),
+            basis = basisOf(hash, document.chapterCount),
         )
         return json(payload)
     }
@@ -226,11 +231,18 @@ class WebApi(
             "GET" -> json(progressPayload(source.readProgress(hash)))
             "PUT" -> {
                 val parsed = json.decodeFromString(ProgressRequest.serializer(), request.body.toString(Charsets.UTF_8))
+                // A position that points nowhere is not a position: it is put back to
+                // where it can be read.
+                val chapterIndex = parsed.chapterIndex.coerceAtLeast(0)
+                val charOffset = parsed.charOffset.coerceAtLeast(0)
                 val incoming = ProgressDocument(
                     bookHash = hash,
-                    chapterIndex = parsed.chapterIndex,
-                    charOffset = parsed.charOffset,
-                    percent = parsed.percent.coerceIn(0f, 1f),
+                    chapterIndex = chapterIndex,
+                    charOffset = charOffset,
+                    // The phone counts the position itself: a browser that is older counts the
+                    // chapters instead of the characters, and the two would not agree.
+                    percent = measureOf(hash)?.fraction(chapterIndex, charOffset)
+                        ?: parsed.percent.coerceIn(0f, 1f),
                     updatedAt = System.currentTimeMillis(),
                     isFinished = parsed.isFinished,
                 )
@@ -275,6 +287,46 @@ class WebApi(
     }
 
     // ---- the answers -------------------------------------------------------------------------
+
+    /**
+     * How the browser counts a position in the book with [hash].
+     *
+     * The measure is built from the numbers the app builds its own from - the size of every
+     * chapter and the number of characters in the book - so that the browser and the phone
+     * say the same thing about how far the reader has come.
+     */
+    private suspend fun basisOf(hash: String, chapterCount: Int): ProgressBasis {
+        val book = summaryOf(hash) ?: return ProgressBasis()
+        val measure = measureOf(hash) ?: return ProgressBasis()
+        return ProgressBasis(
+            charsBefore = (0 until chapterCount).map { measure.charsBefore(it).toLong() },
+            totalChars = measure.totalChars.toLong(),
+            countedInPages = book.countedInPages,
+        )
+    }
+
+    /** The measure of the book with [hash]: how far into it a position is, in characters. */
+    private suspend fun measureOf(hash: String): BookMeasure? {
+        measures[hash]?.let { return it }
+        val book = summaryOf(hash) ?: return null
+        return try {
+            val document = documents.document(hash)
+            val count = document.chapterCount
+            // The same numbers the app uses: the sizes the parser knows, or the size of every
+            // chapter when it does not know them.
+            val sizes = document.metadata.chapterSizes.takeIf { it.size == count }
+                ?: List(count) { document.chapterSize(it) }
+            val measure = BookMeasure(sizes, book.totalChars, pageMeasured = book.countedInPages)
+            measures[hash] = measure
+            measure
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A book that cannot be opened cannot be counted: the position is still kept, and
+            // the share of it is the one the browser reported.
+            null
+        }
+    }
 
     /** What is known about a book, remembered so that the source is not asked again. */
     private suspend fun summaryOf(hash: String): WebBook? {

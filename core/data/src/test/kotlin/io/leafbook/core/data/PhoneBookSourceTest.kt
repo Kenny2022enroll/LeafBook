@@ -108,6 +108,7 @@ class PhoneBookSourceTest {
         assertEquals(120, progress?.charOffset)
         assertEquals(0.4f, progress?.percent)
         assertEquals(true, db.syncStateDao.get(book.id)?.progressDirty)
+        assertEquals(clock.now(), progress?.updatedAt, "记下的时刻就是位置被报告的时刻")
     }
 
     @Test

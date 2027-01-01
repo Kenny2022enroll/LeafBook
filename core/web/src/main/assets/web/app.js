@@ -31,6 +31,8 @@ const state = {
   lineHeight: 1.7,
   saveTimer: null,
   chapterIndex: 0,
+  /* Whether the book is finished, as the phone says it is. */
+  finished: false,
   tab: 'toc',
 };
 
@@ -256,6 +258,9 @@ async function openBook(hash) {
     state.book = book;
     state.highlights = marks.highlights || [];
     state.bookmarks = marks.bookmarks || [];
+    /* Whether the book is finished is the phone's word for it; the browser does not take
+       that word away by reading in it. */
+    state.finished = !!progress.isFinished;
     state.baseRanges = marksOf(state.highlights, rangeKey, 'updatedAt');
     state.basePlaces = marksOf(state.bookmarks, placeKey, 'createdAt');
 
@@ -497,11 +502,33 @@ function currentPosition() {
   return { chapterIndex: state.chapterIndex, charOffset: 0, blockStart: 0, blockEnd: 0 };
 }
 
+/* Whether the reader is at the end of the book: the last chapter, and the end of it.
+   A book that is read to the end is finished, the same as on the phone. */
+function atEndOfBook(position) {
+  if (!state.book || !state.book.chapters.length) return false;
+  if (state.chapterIndex < state.book.chapters.length - 1) return false;
+  const length = state.chapter && state.chapter.charCount ? state.chapter.charCount : 0;
+  return length > 0 && position.charOffset >= length;
+}
+
+/* How far into the book the reader is, counted the way the phone counts it: in characters.
+   The phone says how many characters come before every chapter and how many the book has in
+   all, so that the two say the same thing about how far the reader has come. */
 function percentOf(position) {
-  if (!state.book || state.book.chapters.length === 0) return 0;
-  const length = state.chapter && state.chapter.charCount ? state.chapter.charCount : 1;
-  const within = Math.min(1, position.charOffset / length);
-  return Math.min(1, (position.chapterIndex + within) / state.book.chapters.length);
+  const book = state.book;
+  if (!book) return 0;
+  const basis = book.basis;
+  if (!basis) return 0;
+  /* A comic is counted in pages: its chapters are the pages. */
+  if (basis.countedInPages) {
+    const count = book.chapters.length;
+    return count ? Math.min(1, (position.chapterIndex + 1) / count) : 0;
+  }
+  const total = basis.totalChars;
+  if (!total) return 0;
+  const before = basis.charsBefore[position.chapterIndex] || 0;
+  const share = (before + position.charOffset) / total;
+  return Math.min(1, Math.max(0, share));
 }
 
 function updatePosition() {
@@ -538,7 +565,7 @@ async function saveProgress() {
     chapterIndex: position.chapterIndex,
     charOffset: position.charOffset,
     percent: percentOf(position),
-    isFinished: false,
+    isFinished: state.finished || atEndOfBook(position),
   });
   try {
     await api('/api/book/' + state.book.hash + '/progress', {
@@ -1151,15 +1178,17 @@ function bindEvents() {
       chapterIndex: position.chapterIndex,
       charOffset: position.charOffset,
       percent: percentOf(position),
-      isFinished: false,
+      isFinished: state.finished || atEndOfBook(position),
     });
     try {
-      fetch('/api/book/' + state.book.hash + '/progress', {
+      /* The code goes with the request: without it the phone turns the request away and the
+         last position of the book is lost. */
+      fetch('/api/book/' + state.book.hash + '/progress', withCode({
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: body,
         keepalive: true,
-      }, withCode({}));
+      }));
     } catch (error) {
       /* nothing to do: the position was saved a moment ago as well */
     }

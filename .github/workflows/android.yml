@@ -39,6 +39,7 @@ jobs:
           :core:data:testDebugUnitTest
           :core:ui:testDebugUnitTest
           :feature:reader:testDebugUnitTest
+          :app:testDebugUnitTest
 
       - name: Assemble debug APK
         run: ./gradlew -Pleafbook.mavenMirror=none --console=plain assembleDebug

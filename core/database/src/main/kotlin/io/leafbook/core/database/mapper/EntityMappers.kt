@@ -32,12 +32,25 @@ private fun decodeStrings(encoded: String): List<String> =
 private inline fun <reified E : Enum<E>> parse(name: String, fallback: E): E =
     runCatching { enumValueOf<E>(name) }.getOrDefault(fallback)
 
+/**
+ * The format of a book, as the build that stored it wrote it down.
+ *
+ * A release build shortens the names of the enum constants, so a book can come back with a
+ * name this build has never heard of. The file the book lives in is named after the format it
+ * holds ("<hash>.epub"), and that is what the book is read as: what the file is beats what a
+ * name says.
+ */
+private fun parseFormat(name: String, filePath: String): BookFormat =
+    runCatching { enumValueOf<BookFormat>(name) }.getOrNull()
+        ?: BookFormat.fromFileName(filePath)
+        ?: BookFormat.TXT
+
 fun BookEntity.toDomain(): Book = Book(
     id = id,
     filePath = filePath,
     title = title,
     author = author,
-    format = parse(format, BookFormat.TXT),
+    format = parseFormat(format, filePath),
     sizeBytes = sizeBytes,
     hash = hash,
     coverPath = coverPath,

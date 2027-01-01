@@ -22,7 +22,6 @@ import io.leafbook.core.datastore.SettingsStore
 import io.leafbook.core.files.BookStorage
 import io.leafbook.core.model.Bookmark
 import io.leafbook.core.model.Highlight
-import io.leafbook.core.model.ReadingProgress
 import io.leafbook.core.model.ShelfState
 import io.leafbook.core.model.WebDavConfig
 import io.leafbook.core.network.WebDavClient
@@ -317,19 +316,57 @@ class SyncRepository(
         }
 
         // ---- progress ---------------------------------------------------------------------
+        // The position on the server is read before anything is sent: the newer of the two is
+        // the one that is kept, and a device that has not read on must not push its older
+        // position over the newer one that is already there.
         val states = syncStateDao.getAll().associateBy { it.bookId }
         val localBooks = bookDao.getAll()
         for (book in localBooks) {
             if (rateLimitedUntil > clock.now()) break
+            val name = book.hash + ProgressDocument.SUFFIX
+            val local = progressDao.get(book.id)?.toDomain()
+            val remoteEntry = remoteByName[name]
+            // Quota-saving: a file that has not changed since it was read last time is not read
+            // again - the position it holds is the one this device already knows.
+            val changed = remoteEntry != null &&
+                !cache.isUnchanged(name, remoteEntry.etag, remoteEntry.lastModified)
+            val remote = if (changed) {
+                attempt {
+                    json.decodeFromString(ProgressDocument.serializer(), client.download(SyncPaths.path(folder, name)).toString(Charsets.UTF_8))
+                }.getOrElse {
+                    errors += "读取 $name 失败：${reason(it)}"
+                    recordQuotaLimit(it)
+                    null
+                }
+            } else {
+                null
+            }
+            if (remote != null && remoteEntry != null) {
+                cache.record(name, remoteEntry.etag, remoteEntry.lastModified ?: -1L, remoteEntry.size)
+                cacheDirty = true
+            }
+
+            // The other device read further: its position is the newer one, so it is the one
+            // that is kept. What this device has is not sent - it would undo the newer one.
+            if (remote != null && SyncMerge.remoteIsNewer(local, remote)) {
+                progressDao.upsert(SyncMerge.mergeProgress(book.id, local, remote).toEntity())
+                downloadedProgress++
+                // The position of this device is the one the server holds now: nothing of ours
+                // is left to send.
+                val taken = syncStateDao.get(book.id) ?: SyncStateEntity(book.id, false, false, 0)
+                syncStateDao.upsert(taken.copy(progressDirty = false, syncedAt = now))
+                continue
+            }
+
+            if (local == null) continue
             if (states[book.id]?.progressDirty != true) continue
-            val progress = progressDao.get(book.id) ?: continue
             val document = ProgressDocument(
                 bookHash = book.hash,
-                chapterIndex = progress.chapterIndex,
-                charOffset = progress.charOffset,
-                percent = progress.percent,
-                updatedAt = progress.updatedAt,
-                isFinished = progress.isFinished,
+                chapterIndex = local.chapterIndex,
+                charOffset = local.charOffset,
+                percent = local.percent,
+                updatedAt = local.updatedAt,
+                isFinished = local.isFinished,
                 // The other names this book may have, so that a position can be recognised
                 // by a reader that identifies books in another way.
                 documentIds = DocumentIds.of(
@@ -337,7 +374,6 @@ class SyncRepository(
                     InteropLibrary.displayFileName(interopBook(book)),
                 ),
             )
-            val name = book.hash + ProgressDocument.SUFFIX
             val payload = json.encodeToString(ProgressDocument.serializer(), document).toByteArray()
             attempt {
                 client.upload(SyncPaths.path(folder, name), payload, "application/json")
@@ -358,37 +394,6 @@ class SyncRepository(
                 errors += "上传 $name 失败：${reason(it)}"
                 recordQuotaLimit(it)
             }
-        }
-
-        for (entry in remoteFiles.filter { it.name.endsWith(ProgressDocument.SUFFIX) }) {
-            if (rateLimitedUntil > clock.now()) break
-            val name = entry.name
-            val hash = name.removeSuffix(ProgressDocument.SUFFIX)
-            val book = bookDao.getByHash(hash) ?: continue
-            // Quota-saving: skip downloading if remote ETag/size/mtime hasn't changed since last sync.
-            if (cache.isUnchanged(name, entry.etag, entry.lastModified)) continue
-            val document = attempt {
-                json.decodeFromString(ProgressDocument.serializer(), client.download(SyncPaths.path(folder, name)).toString(Charsets.UTF_8))
-            }.getOrElse {
-                errors += "读取 $name 失败：${reason(it)}"
-                recordQuotaLimit(it)
-                continue
-            }
-            cache.record(name, entry.etag, entry.lastModified ?: -1L, entry.size)
-            cacheDirty = true
-            val local = progressDao.get(book.id)?.toDomain()
-            if (local != null && local.updatedAt >= document.updatedAt) continue
-            progressDao.upsert(
-                ReadingProgress(
-                    bookId = book.id,
-                    chapterIndex = document.chapterIndex,
-                    charOffset = document.charOffset,
-                    percent = document.percent,
-                    updatedAt = document.updatedAt,
-                    isFinished = document.isFinished,
-                ).toEntity(),
-            )
-            downloadedProgress++
         }
 
         // ---- marks (highlights, notes, bookmarks) -----------------------------------------

@@ -33,6 +33,26 @@ data class BookPayload(
     val chapters: List<ChapterSummary> = emptyList(),
     val toc: List<TocEntryPayload> = emptyList(),
     val themes: List<ThemePayload> = emptyList(),
+    /** How a position in this book is turned into a share of it. */
+    val basis: ProgressBasis = ProgressBasis(),
+)
+
+/**
+ * How far into a book a position is, counted the way the phone counts it.
+ *
+ * The browser and the phone must say the same thing about how far the reader has come: the
+ * phone counts characters, so the browser counts characters too. The numbers here are what the
+ * phone itself works from - the characters before every chapter and the characters in the whole
+ * book - so that a position in the browser and a position on the phone mean one and the same.
+ */
+@Serializable
+data class ProgressBasis(
+    /** The characters before each chapter, so that a position can be counted from the start. */
+    val charsBefore: List<Long> = emptyList(),
+    /** The characters in the whole book. */
+    val totalChars: Long = 0,
+    /** Whether the book is counted in pages rather than in characters. */
+    val countedInPages: Boolean = false,
 )
 
 /** One chapter, named. */
