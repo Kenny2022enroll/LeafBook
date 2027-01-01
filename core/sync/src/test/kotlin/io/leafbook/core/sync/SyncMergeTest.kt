@@ -91,6 +91,78 @@ class SyncMergeTest {
     }
 
     @Test
+    fun aHighlightTheOtherSideMadeIsKeptWhenBothSidesChangedTheBook() {
+        // The browser drew a line while the phone drew one of its own.
+        val base = mapOf(SyncMerge.rangeKey(highlight(start = 10, end = 20)) to 100L)
+        val local = listOf(highlight(start = 10, end = 20, updatedAt = 100), highlight(start = 30, end = 40, updatedAt = 200))
+        val remote = listOf(highlight(start = 10, end = 20, updatedAt = 100), highlight(start = 50, end = 60, updatedAt = 300))
+
+        val merged = SyncMerge.mergeHighlights(base, local, remote)
+
+        assertEquals(3, merged.size, "both sides' new lines are kept")
+        assertEquals(listOf(10, 30, 50), merged.map { it.startChar }, "they are in reading order")
+    }
+
+    @Test
+    fun aLineOneSideRemovedIsNotBroughtBackByTheOtherSide() {
+        // The browser took a line away; the phone still remembers it.
+        val base = mapOf(SyncMerge.rangeKey(highlight(start = 10, end = 20)) to 100L)
+        val local = listOf(highlight(start = 10, end = 20, updatedAt = 100))
+        val remote = emptyList<Highlight>()
+
+        val merged = SyncMerge.mergeHighlights(base, local, remote)
+
+        assertTrue(merged.isEmpty(), "the line stays removed")
+    }
+
+    @Test
+    fun aLineThePhoneRemovedIsNotBroughtBackByTheBrowser() {
+        // The phone took a line away; the browser still shows it.
+        val base = mapOf(SyncMerge.rangeKey(highlight(start = 10, end = 20)) to 100L)
+        val local = emptyList<Highlight>()
+        val remote = listOf(highlight(start = 10, end = 20, updatedAt = 100))
+
+        val merged = SyncMerge.mergeHighlights(base, local, remote)
+
+        assertTrue(merged.isEmpty(), "the line stays removed")
+    }
+
+    @Test
+    fun aLineWrittenAfterTheOtherSideRemovedItStays() {
+        // The browser took a line away; the phone wrote on it a moment later.
+        val base = mapOf(SyncMerge.rangeKey(highlight(start = 10, end = 20)) to 100L)
+        val local = listOf(highlight(start = 10, end = 20, note = "后来写的", updatedAt = 300))
+        val remote = emptyList<Highlight>()
+
+        val merged = SyncMerge.mergeHighlights(base, local, remote)
+
+        assertEquals(1, merged.size, "the later word wins")
+        assertEquals("后来写的", merged.first().note)
+    }
+
+    @Test
+    fun aBookmarkOneSideRemovedIsNotBroughtBackByTheOtherSide() {
+        val base = mapOf(SyncMerge.placeKey(bookmark(offset = 30)) to 70L)
+        val local = listOf(bookmark(offset = 30))
+        val remote = emptyList<Bookmark>()
+
+        val merged = SyncMerge.mergeBookmarks(base, local, remote)
+
+        assertTrue(merged.isEmpty(), "the bookmark stays removed")
+    }
+
+    @Test
+    fun aBookmarkTheOtherSideMadeIsKeptWhenBothSidesChangedTheBook() {
+        val base = mapOf(SyncMerge.placeKey(bookmark(offset = 30)) to 70L)
+        val local = listOf(bookmark(offset = 30), bookmark(offset = 40, createdAt = 200))
+        val remote = listOf(bookmark(offset = 30), bookmark(offset = 50, createdAt = 300))
+
+        val merged = SyncMerge.mergeBookmarks(base, local, remote)
+
+        assertEquals(3, merged.size, "both sides' new bookmarks are kept")
+    }
+
+    @Test
     fun twoSetsOfMarksAreComparedByWhatTheySayAndNotByTheirIds() {
         val one = listOf(highlight()).map { it.copy(id = 1) }
         val other = listOf(highlight()).map { it.copy(id = 99, bookId = 7) }

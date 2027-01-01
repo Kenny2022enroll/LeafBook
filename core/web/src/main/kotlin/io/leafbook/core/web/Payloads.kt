@@ -114,14 +114,17 @@ data class MarksPayload(
     val updatedAt: Long = 0,
 )
 
-/** The marks the browser reports, with the moment the list it started from was written. */
+/** The marks the browser reports, with what it had last seen. */
 @Serializable
 data class MarksRequest(
     val highlights: List<Highlight> = emptyList(),
     val bookmarks: List<Bookmark> = emptyList(),
-    val basedOn: Long = 0,
+    /**
+     * The ranges the browser had when it last looked, and when each was written, so the
+     * phone can tell a mark the browser removed from one the browser never saw.
+     */
+    val baseRanges: Map<String, Long> = emptyMap(),
+    /** The places the browser had when it last looked, and when each was made. */
+    val basePlaces: Map<String, Long> = emptyMap(),
 )
 
-/** Something went wrong. */
-@Serializable
-data class ErrorPayload(val error: String)

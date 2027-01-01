@@ -59,10 +59,16 @@ class LeafBookApp : Application() {
                 .distinctUntilChanged()
                 .collect { enabled ->
                     val intent = Intent(this@LeafBookApp, WebServerService::class.java)
-                    if (enabled) {
-                        ContextCompat.startForegroundService(this@LeafBookApp, intent)
-                    } else {
-                        stopService(intent)
+                    try {
+                        if (enabled) {
+                            ContextCompat.startForegroundService(this@LeafBookApp, intent)
+                        } else {
+                            stopService(intent)
+                        }
+                    } catch (e: Exception) {
+                        // The system may refuse to start a foreground service while the app is in
+                        // the background. That is not a reason to take the app down with it.
+                        AppLog.w("LeafBook.Web", "the web reader could not be started", e)
                     }
                 }
         }

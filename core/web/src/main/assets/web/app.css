@@ -14,6 +14,13 @@
 
 * { box-sizing: border-box; }
 
+/* The panels of this page are shown and hidden with the hidden attribute. The rules below
+   give several of them a display of their own, which would win over that attribute, so the
+   attribute gets the last word here. */
+[hidden] {
+  display: none !important;
+}
+
 html, body {
   height: 100%;
   margin: 0;
@@ -71,6 +78,16 @@ body.dark {
   border-radius: 6px;
   padding: 4px 10px;
   cursor: pointer;
+}
+
+.tools select {
+  font-family: inherit;
+  font-size: 13px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 3px 6px;
 }
 
 .tools button:hover,
@@ -369,39 +386,136 @@ mark.hl-purple { background: rgba(186, 104, 200, 0.5); }
 mark.hl-red { background: rgba(229, 115, 115, 0.5); }
 mark.hl-orange { background: rgba(255, 183, 77, 0.5); }
 
-.tocpanel {
+/* A line under the words, and a line through them: the other two ways a mark is drawn. */
+mark.hl-underline {
+  background: transparent;
+  border-bottom: 2px solid currentColor;
+  border-radius: 0;
+}
+
+mark.hl-strike {
+  background: transparent;
+  text-decoration: line-through;
+  text-decoration-color: currentColor;
+  border-radius: 0;
+}
+
+mark.hl-underline.hl-yellow { color: #a68a00; }
+mark.hl-underline.hl-green { color: #3f7d45; }
+mark.hl-underline.hl-blue { color: #2f6ea8; }
+mark.hl-underline.hl-pink { color: #b04474; }
+mark.hl-underline.hl-purple { color: #7a3f96; }
+mark.hl-underline.hl-red { color: #a83a3a; }
+mark.hl-underline.hl-orange { color: #a86a1f; }
+
+mark.hl-strike.hl-yellow { color: #a68a00; }
+mark.hl-strike.hl-green { color: #3f7d45; }
+mark.hl-strike.hl-blue { color: #2f6ea8; }
+mark.hl-strike.hl-pink { color: #b04474; }
+mark.hl-strike.hl-purple { color: #7a3f96; }
+mark.hl-strike.hl-red { color: #a83a3a; }
+mark.hl-strike.hl-orange { color: #a86a1f; }
+
+/* The panel of the side: the table of contents and the bookmarks, one at a time. It
+   comes in from the shelf and goes back again, so that the eye can follow it. */
+.panel {
   position: fixed;
   top: 52px;
   bottom: 0;
   left: 290px;
   width: 300px;
+  display: flex;
+  flex-direction: column;
   background: var(--paper);
   color: var(--ink);
   border-right: 1px solid var(--rule);
-  overflow-y: auto;
+  overflow: hidden;
   z-index: 20;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(-14px);
+  transition: opacity 180ms ease, transform 180ms ease, visibility 0s linear 180ms;
 }
 
-.tochead {
-  position: sticky;
-  top: 0;
+.panel.open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(0);
+  transition: opacity 180ms ease, transform 180ms ease, visibility 0s;
+}
+
+.panelhead {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
   border-bottom: 1px solid var(--rule);
-  font-size: 13px;
-  letter-spacing: 0.2em;
-  color: var(--ink-soft);
   background: var(--paper);
 }
 
-.tochead button {
+.tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.tab {
+  font-family: inherit;
+  font-size: 13px;
+  letter-spacing: 0.14em;
+  color: var(--ink-soft);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 6px 2px;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+.tab:hover {
+  color: var(--ink);
+}
+
+.tab.active {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+
+.panelhead > button {
   border: none;
   background: transparent;
   font-size: 18px;
   color: var(--ink-soft);
   cursor: pointer;
+  line-height: 1;
+}
+
+.paneltop {
+  border-bottom: 1px solid var(--rule);
+}
+
+.panelaction {
+  width: calc(100% - 24px);
+  margin: 12px;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.panelaction:hover {
+  border-color: var(--ink-soft);
+}
+
+.panelbody {
+  flex: 1;
+  overflow-y: auto;
+  padding-bottom: 28px;
 }
 
 .tocitem {
@@ -429,9 +543,11 @@ body.dark .tocitem:hover {
 .tocitem.level1 { padding-left: 30px; font-size: 13px; color: var(--ink-soft); }
 .tocitem.level2 { padding-left: 44px; font-size: 13px; color: var(--ink-soft); }
 
+/* The toolbar of the chosen words. It comes in over the words and goes when they are
+   no longer chosen, so that it does not sit on the page like a stain. */
 .toolbar {
   position: fixed;
-  transform: translate(-50%, -100%);
+  transform: translate(-50%, -100%) scale(0.94);
   display: flex;
   gap: 4px;
   padding: 6px;
@@ -440,6 +556,26 @@ body.dark .tocitem:hover {
   border-radius: 8px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
   z-index: 30;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 140ms ease, transform 140ms ease, visibility 0s linear 140ms;
+}
+
+.toolbar.visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate(-50%, -100%) scale(1);
+  transition: opacity 140ms ease, transform 140ms ease, visibility 0s;
+}
+
+.toolbar.below {
+  transform: translate(-50%, 0) scale(0.94);
+}
+
+.toolbar.below.visible {
+  transform: translate(-50%, 0) scale(1);
 }
 
 .swatch {
@@ -526,8 +662,237 @@ body.dark .tocitem:hover {
   cursor: pointer;
 }
 
+.pairingmessage {
+  min-height: 1.3em;
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #b4552d;
+}
+
+.pairingbuttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.pairingbuttons button {
+  margin-top: 0;
+}
+
+.pairingbuttons button.quiet {
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--rule);
+}
+
+.pairingbuttons button.quiet:hover {
+  border-color: var(--ink-soft);
+}
+
 @media (max-width: 760px) {
   .shelf { width: 200px; }
-  .tocpanel { left: 200px; width: 240px; }
+  .panel { left: 200px; width: 240px; }
   .where { display: none; }
+}
+
+/* The number of bookmarks on the button that shows them. */
+.badge {
+  display: inline-block;
+  min-width: 16px;
+  margin-left: 5px;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  color: var(--ink-soft);
+  background: rgba(0, 0, 0, 0.06);
+  border-radius: 8px;
+}
+
+body.dark .badge {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* The bookmarks of the book, one after another. */
+.marklist {
+  padding: 2px 0;
+}
+
+.chapterhead {
+  padding: 14px 16px 6px;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  color: var(--ink-soft);
+}
+
+.markrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px 7px 16px;
+  border-left: 2px solid transparent;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.markrow:hover {
+  background: rgba(0, 0, 0, 0.04);
+  border-left-color: var(--ink-soft);
+}
+
+body.dark .markrow:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.marktext {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-align: left;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  color: inherit;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.markwhen {
+  flex: none;
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.markremove {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--ink-soft);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+.markremove:hover {
+  color: var(--ink);
+  border-color: var(--rule);
+}
+
+/* A paragraph with a bookmark in it says so: a small mark in the margin. */
+.content .has-bookmark {
+  position: relative;
+}
+
+.ribbon {
+  position: absolute;
+  top: 0.4em;
+  right: 6px;
+  width: 11px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 2px 2px 0 0;
+  background: var(--ink-soft);
+  opacity: 0.5;
+  cursor: pointer;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%);
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.ribbon:hover {
+  opacity: 1;
+  transform: scale(1.15);
+}
+
+.ribbon.flash {
+  opacity: 1;
+  background: #b4552d;
+  animation: ribbonFlash 700ms ease-out;
+}
+
+/* A short word at the bottom, so that the reader knows that something happened. */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 34px;
+  transform: translate(-50%, 10px);
+  padding: 8px 16px;
+  font-size: 13px;
+  color: #fff;
+  background: rgba(28, 27, 26, 0.92);
+  border-radius: 8px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 70;
+  transition: opacity 180ms ease, transform 180ms ease, visibility 0s linear 180ms;
+}
+
+.toast.show {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  transition: opacity 180ms ease, transform 180ms ease, visibility 0s;
+}
+
+/* The small motions of the page: they say that something happened. */
+@keyframes chapterIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes bookIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes readerIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ribbonFlash {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.3); }
+  100% { transform: scale(1); }
+}
+
+.content.chapter-in {
+  animation: chapterIn 220ms ease-out;
+}
+
+.book {
+  animation: bookIn 240ms ease-out both;
+}
+
+.reader {
+  animation: readerIn 240ms ease-out;
+}
+
+/* The paper of the book is changed with a motion, so that the eye can follow it. */
+body,
+.reader {
+  transition: background-color 260ms ease, color 260ms ease;
+}
+
+/* Some readers do not want the page to move under them. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
+  }
 }

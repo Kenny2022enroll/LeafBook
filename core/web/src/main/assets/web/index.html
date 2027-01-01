@@ -13,6 +13,11 @@
     <button id="smaller" type="button" title="字小一点">A−</button>
     <button id="bigger" type="button" title="字大一点">A+</button>
     <select id="theme" title="纸张"></select>
+    <select id="lineHeight" title="行距">
+      <option value="1.5">行距 紧凑</option>
+      <option value="1.7" selected>行距 标准</option>
+      <option value="2">行距 宽松</option>
+    </select>
     <span id="source" class="source"></span>
   </div>
 </header>
@@ -31,7 +36,7 @@
         <span id="bookTitle"></span>
         <span id="position"></span>
       </div>
-      <button id="markButton" type="button" title="在读到这里放个书签">书签</button>
+      <button id="markButton" type="button" title="书签">书签<span id="markCount" class="badge"></span></button>
       <button id="tocButton" type="button">目录</button>
       <button id="next" type="button">下一章 ›</button>
     </div>
@@ -44,19 +49,37 @@
   </div>
 </main>
 
-<div id="tocPanel" class="tocpanel" hidden>
-  <div class="tochead">目录<button id="tocClose" type="button">×</button></div>
-  <div id="tocList" class="toclist"></div>
+<div id="tocPanel" class="panel">
+  <div class="panelhead">
+    <div class="tabs">
+      <button id="tabToc" class="tab active" type="button">目录</button>
+      <button id="tabMarks" class="tab" type="button">书签</button>
+    </div>
+    <button id="tocClose" type="button" title="收起">×</button>
+  </div>
+  <div id="panelTop" class="paneltop" hidden>
+    <button id="markHere" class="panelaction" type="button">在读到这里放书签</button>
+  </div>
+  <div class="panelbody">
+    <div id="tocList" class="toclist"></div>
+    <div id="markList" class="marklist" hidden></div>
+  </div>
 </div>
 
-<div id="toolbar" class="toolbar" hidden></div>
+<div id="toolbar" class="toolbar" role="toolbar" aria-label="划线"></div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <div id="pairing" class="pairing" hidden>
   <div class="pairingbox">
     <p class="title">这台手机给网页版设了配对码</p>
     <p class="hint">向手机的主人问一句，把码填在这里。</p>
     <input id="pairingCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" />
-    <button id="pairingOk" type="button">打开</button>
+    <p id="pairingMessage" class="pairingmessage" role="alert"></p>
+    <div class="pairingbuttons">
+      <button id="pairingOk" type="button">打开</button>
+      <button id="pairingCancel" type="button" class="quiet">先不读</button>
+    </div>
   </div>
 </div>
 

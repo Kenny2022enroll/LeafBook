@@ -1,12 +1,11 @@
 package io.leafbook.core.web
 
-import io.leafbook.core.model.Bookmark
 import io.leafbook.core.model.ContentBlock
-import io.leafbook.core.model.Highlight
 import io.leafbook.core.model.ReaderThemes
 import io.leafbook.core.sync.AnnotationsDocument
 import io.leafbook.core.sync.ProgressDocument
 import io.leafbook.core.sync.SyncMerge
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.net.URLDecoder
@@ -56,7 +55,13 @@ class WebApi(
     suspend fun handle(request: WebRequest): WebResponse {
         return try {
             if (request.path.startsWith("/api/")) api(request) else static(request.path)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // A failure that is not an exception - not enough memory, a class that is
+            // not there - is answered like any other failure. Left alone it would reach
+            // the thread that asked, and on Android that takes the whole app down: a
+            // reader in a browser must never be able to do that to the phone.
             error(500, e.message ?: e.javaClass.simpleName)
         }
     }
@@ -68,7 +73,9 @@ class WebApi(
 
     private suspend fun api(request: WebRequest): WebResponse {
         val code = pairingCode()
-        if (code.isNotEmpty() && request.code != code) {
+        // The code is written down by a person, so it is compared the way a person reads it:
+        // spaces and capitals make no difference.
+        if (code.isNotEmpty() && !sameCode(request.code, code)) {
             return error(401, "请先输入配对码")
         }
         val segments = request.path.removePrefix("/api/").split('/')
@@ -79,6 +86,18 @@ class WebApi(
             segments.size >= 2 && segments[0] == "book" -> book(request, segments.drop(1))
             else -> error(404, "没有这个地址")
         }
+    }
+
+    /**
+     * Whether two codes are the same code.
+     *
+     * A person who writes the code down may leave a space in it or type it in small letters;
+     * neither is a different code.
+     */
+    private fun sameCode(given: String?, expected: String): Boolean {
+        if (given == null) return false
+        fun plain(text: String) = text.filterNot { it.isWhitespace() }
+        return plain(given).equals(plain(expected), ignoreCase = true)
     }
 
     /** The page and the two files it needs. */
@@ -232,21 +251,18 @@ class WebApi(
             "PUT" -> {
                 val parsed = json.decodeFromString(MarksRequest.serializer(), request.body.toString(Charsets.UTF_8))
                 val remote = source.readMarks(hash)
-                val remoteUpdatedAt = remote?.updatedAt ?: 0
-                val highlights = mergeHighlights(
+                val highlights = SyncMerge.mergeHighlights(
+                    parsed.baseRanges,
                     remote?.highlights.orEmpty(),
                     parsed.highlights,
-                    parsed.basedOn,
-                    remoteUpdatedAt,
                 )
-                val bookmarks = mergeBookmarks(
+                val bookmarks = SyncMerge.mergeBookmarks(
+                    parsed.basePlaces,
                     remote?.bookmarks.orEmpty(),
                     parsed.bookmarks,
-                    parsed.basedOn,
-                    remoteUpdatedAt,
                 )
                 val document = AnnotationsDocument(
-                    updatedAt = maxOf(remoteUpdatedAt, System.currentTimeMillis()),
+                    updatedAt = maxOf(remote?.updatedAt ?: 0, System.currentTimeMillis()),
                     bookHash = hash,
                     highlights = highlights,
                     bookmarks = bookmarks,
@@ -257,77 +273,6 @@ class WebApi(
             else -> error(405, "这个地址不接受这个方法")
         }
     }
-
-    // ---- putting the marks together ---------------------------------------------------------
-
-    /**
-     * The highlights of the browser and of the phone, put together.
-     *
-     * A mark the browser no longer has was removed on purpose; a mark the phone wrote after
-     * the browser last looked is kept. A mark both have is the newer one.
-     */
-    private fun mergeHighlights(
-        remote: List<Highlight>,
-        incoming: List<Highlight>,
-        basedOn: Long,
-        remoteUpdatedAt: Long,
-    ): List<Highlight> {
-        val onServer = remote.associateBy { rangeKey(it) }
-        val byRange = LinkedHashMap<String, Highlight>()
-        for (highlight in incoming) {
-            val key = rangeKey(highlight)
-            if (onServer[key] == null && remoteUpdatedAt > basedOn && highlight.updatedAt <= remoteUpdatedAt) {
-                continue // the phone removed it after the browser last looked
-            }
-            val existing = byRange[key]
-            if (existing == null || highlight.updatedAt > existing.updatedAt) byRange[key] = highlight
-        }
-        for (highlight in remote) {
-            val key = rangeKey(highlight)
-            val mine = byRange[key]
-            when {
-                mine == null -> if (highlight.updatedAt > basedOn) byRange[key] = highlight
-                highlight.updatedAt > mine.updatedAt -> byRange[key] = highlight
-            }
-        }
-        return SyncMerge.sortedHighlights(byRange.values.toList())
-    }
-
-    /** The bookmarks of the browser and of the phone, put together. */
-    private fun mergeBookmarks(
-        remote: List<Bookmark>,
-        incoming: List<Bookmark>,
-        basedOn: Long,
-        remoteUpdatedAt: Long,
-    ): List<Bookmark> {
-        val onServer = remote.associateBy { placeKey(it) }
-        val byPlace = LinkedHashMap<Long, Bookmark>()
-        for (bookmark in incoming) {
-            val key = placeKey(bookmark)
-            if (onServer[key] == null && remoteUpdatedAt > basedOn && bookmark.createdAt <= remoteUpdatedAt) {
-                continue // the phone removed it after the browser last looked
-            }
-            val existing = byPlace[key]
-            if (existing == null || bookmark.createdAt < existing.createdAt) byPlace[key] = bookmark
-        }
-        for (bookmark in remote) {
-            val key = placeKey(bookmark)
-            val mine = byPlace[key]
-            when {
-                mine == null -> if (bookmark.createdAt > basedOn) byPlace[key] = bookmark
-                else -> Unit
-            }
-        }
-        return SyncMerge.sortedBookmarks(byPlace.values.toList())
-    }
-
-    /** What makes two highlights the same highlight: where they are. */
-    private fun rangeKey(highlight: Highlight): String =
-        highlight.chapterIndex.toString() + ":" + highlight.startChar + ":" + highlight.endChar
-
-    /** What makes two bookmarks the same bookmark: where they are. */
-    private fun placeKey(bookmark: Bookmark): Long =
-        (bookmark.chapterIndex.toLong() shl 32) or (bookmark.charOffset.toLong() and 0xFFFFFFFFL)
 
     // ---- the answers -------------------------------------------------------------------------
 
@@ -374,8 +319,27 @@ class WebApi(
     }
 
     private fun error(status: Int, message: String): WebResponse {
-        val text = json.encodeToString(ErrorPayload(message))
+        // The answer to a failure must not need the machinery that may have just failed:
+        // the body is written by hand, so that a serializer that is not there cannot take
+        // the failure down with it.
+        val text = "{\"error\":" + quote(message) + "}"
         return WebResponse(status, JSON, text.toByteArray(Charsets.UTF_8))
+    }
+
+    /** A text as a JSON string, with the characters that would break it escaped. */
+    private fun quote(text: String): String {
+        val out = StringBuilder("\"")
+        for (char in text) {
+            when (char) {
+                '"' -> out.append("\\\"")
+                '\\' -> out.append("\\\\")
+                '\n' -> out.append("\\n")
+                '\r' -> out.append("\\r")
+                '\t' -> out.append("\\t")
+                else -> if (char < ' ') out.append("\\u%04x".format(char.code)) else out.append(char)
+            }
+        }
+        return out.append('"').toString()
     }
 
     /** A value out of the query of a request. */

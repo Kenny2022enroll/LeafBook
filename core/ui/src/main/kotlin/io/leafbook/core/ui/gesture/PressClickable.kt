@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
@@ -88,6 +89,8 @@ fun Modifier.pressHoldDragClickable(
     enabled: Boolean = true,
     role: Role? = null,
     holdTolerance: Dp = 24.dp,
+    /** What the screen reader calls this thing; without it the control has no name. */
+    contentDescription: String? = null,
     onPressStart: () -> Unit = {},
     onTap: () -> Unit,
     onHold: (Offset) -> Unit,
@@ -103,6 +106,7 @@ fun Modifier.pressHoldDragClickable(
         .semantics {
             if (role != null) { this.role = role }
             if (!enabled) { disabled() }
+            if (contentDescription != null) { this.contentDescription = contentDescription }
             onClick {
                 currentTap()
                 true

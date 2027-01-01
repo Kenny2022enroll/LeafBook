@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -893,7 +894,7 @@ private fun ShelfGrid(
                 top = Spacing.s,
                 bottom = 96.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(Spacing.xl),
+            verticalArrangement = Arrangement.spacedBy(SHELF_GAP),
         ) {
             items(rows, key = { row -> row.first().book.id }) { row ->
                 ShelfRow(
@@ -918,8 +919,8 @@ private fun ShelfGrid(
 /**
  * The end of the shelf: the box books are put away in.
  *
- * It stands on a plank of its own, under the last row of books, and it carries its name under
- * it the way the books do - a thing on a shelf that does not say what it is is a decoration.
+ * It stands on a plank of its own, under the last row of books, and it says what it is on the
+ * label taped to its front: a thing on a shelf that does not say what it is is a decoration.
  *
  * It stands there whatever the shelf happens to be showing. A group or a search narrows the
  * books that stand on the shelf, not the box at the end of it: the way into the archive must
@@ -941,50 +942,31 @@ private fun ShelfEnd(
         val cell = ((maxWidth - Spacing.s * (columns - 1)) / columns).coerceAtLeast(1.dp)
         val boxWidth = cell
         val boxHeight = cell * 0.62f
-        Column(Modifier.fillMaxWidth()) {
-            Box(
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(boxHeight + PLANK_HEIGHT + PLANK_SHADE)
+                .shelfPlank(PLANK_HEIGHT, PLANK_SHADE),
+        ) {
+            Row(
                 Modifier
-                    .fillMaxWidth()
-                    .height(boxHeight + PLANK_HEIGHT + PLANK_SHADE)
-                    .shelfPlank(PLANK_HEIGHT, PLANK_SHADE),
+                    .align(Alignment.BottomStart)
+                    .padding(bottom = PLANK_HEIGHT + PLANK_SHADE)
+                    // A little more room than between two books: this is not a book.
+                    .padding(end = Spacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(BOOK_GAP),
+                verticalAlignment = Alignment.Bottom,
             ) {
-                Row(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(bottom = PLANK_HEIGHT + PLANK_SHADE)
-                        // A little more room than between two books: this is not a book.
-                        .padding(end = Spacing.xs),
-                    horizontalArrangement = Arrangement.spacedBy(BOOK_GAP),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    ArchiveBox(
-                        width = boxWidth,
-                        height = boxHeight,
-                        count = archived,
-                        lit = hand.overBox,
-                        hand = hand,
-                        onClick = onArchive,
-                    )
-                }
-            }
-            // The name, under the thing it belongs to: set by place, as a book's name is.
-            Box(Modifier.fillMaxWidth().padding(top = Spacing.xs)) {
-                ShelfEndName(
-                    name = "归档",
-                    under = if (archived > 0) "${archived} 本" else "空的",
+                ArchiveBox(
                     width = boxWidth,
+                    height = boxHeight,
+                    count = archived,
+                    lit = hand.overBox,
+                    hand = hand,
+                    onClick = onArchive,
                 )
             }
         }
-    }
-}
-
-/** The name under a thing on the shelf, set the way a book's name is. */
-@Composable
-private fun ShelfEndName(name: String, under: String, width: Dp, modifier: Modifier = Modifier) {
-    Column(modifier.width(width)) {
-        LeafText(text = name, style = Leaf.type.excerpt, color = Leaf.colors.ink, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-        LeafText(text = under, style = Leaf.type.labelSmall, color = Leaf.colors.inkFaint, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1079,6 +1061,15 @@ private val PLANK_SHADE = 6.dp
 private val BOOK_GAP = 2.dp
 
 /**
+ * The wall between two shelves.
+ *
+ * The books carry no name under them any more, so nothing fills the wall below a plank but
+ * the shadow the plank throws. The wall is given room of its own, so that two shelves do not
+ * read as one thick row of books.
+ */
+private val SHELF_GAP = 56.dp
+
+/**
  * One shelf: a row of books standing on a plank.
  *
  * The books do not all have the same height and they do not all take the same room, because
@@ -1108,71 +1099,35 @@ private fun ShelfRow(
         val sizes = entries.map { ShelfSizes.sizeOf(it.book) }
         val tallest = sizes.maxOfOrNull { it.height } ?: 1f
         val rowHeight = cellWidth * tallest
-        val colors = Leaf.colors
-        Column(Modifier.fillMaxWidth()) {
-            Box(
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(rowHeight + PLANK_HEIGHT + PLANK_SHADE)
+                .shelfPlank(PLANK_HEIGHT, PLANK_SHADE),
+        ) {
+            Row(
                 Modifier
-                    .fillMaxWidth()
-                    .height(rowHeight + PLANK_HEIGHT + PLANK_SHADE)
-                    .shelfPlank(PLANK_HEIGHT, PLANK_SHADE),
+                    .align(Alignment.BottomStart)
+                    .padding(bottom = PLANK_HEIGHT + PLANK_SHADE),
+                horizontalArrangement = Arrangement.spacedBy(BOOK_GAP),
+                verticalAlignment = Alignment.Bottom,
             ) {
-                Row(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(bottom = PLANK_HEIGHT + PLANK_SHADE),
-                    horizontalArrangement = Arrangement.spacedBy(BOOK_GAP),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    entries.forEachIndexed { index, entry ->
-                        ShelfBook(
-                            entry = entry,
-                            width = cellWidth * sizes[index].width,
-                            height = cellWidth * sizes[index].height,
-                            selected = entry.book.id in selection,
-                            carried = entry.book.id == hand.carried?.id,
-                            hand = hand,
-                            onOpen = { onOpen(entry) },
-                            onPrewarm = { onPrewarm(entry) },
-                            onPickUp = { grab, bookWidth, bookHeight, origin ->
-                                onPickUp(entry, grab, bookWidth, bookHeight, origin)
-                            },
-                            onCarry = onCarry,
-                            onPutDown = onPutDown,
-                        )
-                    }
-                }
-            }
-            // The name on the shelf, written under the book it belongs to.
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = Spacing.xs),
-            ) {
-                var x = 0.dp
                 entries.forEachIndexed { index, entry ->
-                    Column(
-                        Modifier
-                            .offset(x = x)
-                            .width(cellWidth * sizes[index].width),
-                    ) {
-                        LeafText(
-                            text = entry.book.title,
-                            style = Leaf.type.excerpt,
-                            color = Leaf.colors.ink,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (entry.book.author.isNotBlank()) {
-                            LeafText(
-                                text = entry.book.author,
-                                style = Leaf.type.labelSmall,
-                                color = Leaf.colors.inkFaint,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    x += cellWidth * sizes[index].width + BOOK_GAP
+                    ShelfBook(
+                        entry = entry,
+                        width = cellWidth * sizes[index].width,
+                        height = cellWidth * sizes[index].height,
+                        selected = entry.book.id in selection,
+                        carried = entry.book.id == hand.carried?.id,
+                        hand = hand,
+                        onOpen = { onOpen(entry) },
+                        onPrewarm = { onPrewarm(entry) },
+                        onPickUp = { grab, bookWidth, bookHeight, origin ->
+                            onPickUp(entry, grab, bookWidth, bookHeight, origin)
+                        },
+                        onCarry = onCarry,
+                        onPutDown = onPutDown,
+                    )
                 }
             }
         }
@@ -1249,6 +1204,14 @@ private fun ShelfBook(
             // well: the book is picked up and carried by the finger.
             .pressHoldDragClickable(
                 onPressStart = onPrewarm,
+                // The cover is the only thing the shelf says about a book now, so the book
+                // itself says which book it is: a cover on its own would be a nameless button
+                // to a screen reader.
+                contentDescription = if (entry.book.author.isBlank()) {
+                    "《${entry.book.title}》"
+                } else {
+                    "《${entry.book.title}》，${entry.book.author}"
+                },
                 onTap = onOpen,
                 onHold = { at ->
                     val topLeft = bounds?.topLeft ?: Offset.Zero
@@ -1262,7 +1225,10 @@ private fun ShelfBook(
             title = entry.book.title,
             author = entry.book.author,
             coverPath = entry.book.coverPath,
-            modifier = Modifier.fillMaxSize(),
+            // The cover writes the name on itself, but the book is what a screen reader
+            // should name: the writing on the cover is hidden from the reading, so that
+            // the name is said once, by the book.
+            modifier = Modifier.fillMaxSize().clearAndSetSemantics { },
             cornerRadius = 5.dp,
             spine = true,
             pages = true,

@@ -1,6 +1,9 @@
 package io.leafbook.core.web
 
 import io.leafbook.core.common.io.Hashing
+import io.leafbook.core.model.Highlight
+import io.leafbook.core.model.HighlightColor
+import io.leafbook.core.model.HighlightStyle
 import io.leafbook.core.sync.AnnotationsDocument
 import io.leafbook.core.sync.ProgressDocument
 import kotlinx.coroutines.runBlocking
@@ -159,7 +162,8 @@ class WebApiTest {
                 }
               ],
               "bookmarks": [],
-              "basedOn": 0
+              "baseRanges": {},
+              "basePlaces": {}
             }
         """.trimIndent()
         val response = put(api(source), "/api/book/" + hash + "/marks", body)
@@ -189,5 +193,110 @@ class WebApiTest {
 
         val allowed = get(api, "/api/library", code = "ABC123")
         assertEquals(200, allowed.status)
+    }
+
+    @Test
+    fun `a pairing code is read the way a person reads it`() {
+        val source = source()
+        val api = api(source, code = "ABC123")
+
+        val lowerCase = get(api, "/api/library", code = "abc123")
+        assertEquals(200, lowerCase.status, "大小写不算")
+
+        val withSpaces = get(api, "/api/library", code = " ABC 123 ")
+        assertEquals(200, withSpaces.status, "两边的空格不算")
+
+        val wrong = get(api, "/api/library", code = "ABC124")
+        assertEquals(401, wrong.status, "不一样的码进不来")
+    }
+
+    @Test
+    fun `a line the browser draws is kept even when the phone changed its own`() {
+        val source = source()
+        val hash = Hashing.sha256(File(source.folder, "book.txt").readBytes())
+        // The phone already had a line of its own before the browser looked.
+        source.marks[hash] = AnnotationsDocument(
+            updatedAt = 100,
+            bookHash = hash,
+            highlights = listOf(
+                Highlight(
+                    id = 1,
+                    bookId = 1,
+                    chapterIndex = 0,
+                    startChar = 0,
+                    endChar = 5,
+                    text = "正文第一段",
+                    color = HighlightColor.YELLOW,
+                    style = HighlightStyle.BACKGROUND,
+                    createdAt = 100,
+                    updatedAt = 100,
+                ),
+            ),
+        )
+
+        val body = """
+            {
+              "highlights": [
+                {
+                  "id": 1, "bookId": 1, "chapterIndex": 0, "startChar": 0, "endChar": 5,
+                  "text": "正文第一段", "note": "", "color": "YELLOW", "style": "BACKGROUND",
+                  "createdAt": 100, "updatedAt": 100
+                },
+                {
+                  "id": 2, "bookId": 0, "chapterIndex": 0, "startChar": 10, "endChar": 16,
+                  "text": "另一段", "note": "", "color": "GREEN", "style": "BACKGROUND",
+                  "createdAt": 200, "updatedAt": 200
+                }
+              ],
+              "bookmarks": [],
+              "baseRanges": {"0:0:5": 100},
+              "basePlaces": {}
+            }
+        """.trimIndent()
+        val response = put(api(source), "/api/book/" + hash + "/marks", body)
+
+        assertEquals(200, response.status)
+        val document = source.marks[hash]
+        assertEquals(2, document?.highlights?.size, "两边的划线都在")
+        assertTrue(
+            document?.highlights.orEmpty().any { it.startChar == 10 && it.color == HighlightColor.GREEN },
+            "浏览器刚划的那一条也在",
+        )
+    }
+
+    @Test
+    fun `a line the browser takes away is taken away on the phone too`() {
+        val source = source()
+        val hash = Hashing.sha256(File(source.folder, "book.txt").readBytes())
+        source.marks[hash] = AnnotationsDocument(
+            updatedAt = 100,
+            bookHash = hash,
+            highlights = listOf(
+                Highlight(
+                    id = 1,
+                    bookId = 1,
+                    chapterIndex = 0,
+                    startChar = 0,
+                    endChar = 5,
+                    text = "正文第一段",
+                    color = HighlightColor.YELLOW,
+                    style = HighlightStyle.BACKGROUND,
+                    createdAt = 100,
+                    updatedAt = 100,
+                ),
+            ),
+        )
+
+        val body = """
+            {
+              "highlights": [],
+              "bookmarks": [],
+              "baseRanges": {"0:0:5": 100},
+              "basePlaces": {}
+            }
+        """.trimIndent()
+        put(api(source), "/api/book/" + hash + "/marks", body)
+
+        assertTrue(source.marks[hash]?.highlights.orEmpty().isEmpty(), "手机上那一条也去掉了")
     }
 }

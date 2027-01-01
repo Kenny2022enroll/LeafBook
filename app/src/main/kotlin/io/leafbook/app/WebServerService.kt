@@ -10,15 +10,16 @@ import android.content.Intent
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import io.leafbook.core.common.log.AppLog
 import io.leafbook.core.data.AppGraph
 import io.leafbook.core.web.WebReaderState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 
 /**
  * Keeps the web reader alive while the phone does something else.
@@ -49,19 +50,32 @@ class WebServerService : Service() {
         if (!watching) {
             watching = true
             // The code is read before the door is opened: a device that has to present a code
-            // may never be let in without one.
-            controller.updatePairingCode(runBlocking { graph.settings.webPairingCode.first() })
-            if (!controller.start()) {
-                // The port could not be opened. The settings screen says so.
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            acquireWakeLock()
-            scope.launch {
-                graph.settings.webPairingCode.collect { code -> controller.updatePairingCode(code) }
-            }
-            scope.launch {
-                controller.state.collect { state -> notify(state) }
+            // may never be let in without one. Reading it waits for the disk, so the work
+            // happens off the thread that draws the screen.
+            scope.launch(Dispatchers.IO) {
+                try {
+                    controller.updatePairingCode(graph.settings.webPairingCode.first())
+                    if (!controller.start()) {
+                        // The port could not be opened. The settings screen says so.
+                        stopSelf()
+                        return@launch
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // A server that cannot be started is a thing the settings screen says;
+                    // it must not take the app down with it.
+                    AppLog.e(TAG, "the web reader could not be started", e)
+                    stopSelf()
+                    return@launch
+                }
+                acquireWakeLock()
+                scope.launch {
+                    graph.settings.webPairingCode.collect { code -> controller.updatePairingCode(code) }
+                }
+                scope.launch {
+                    controller.state.collect { state -> notify(state) }
+                }
             }
         } else {
             notify(controller.state.value)
@@ -137,5 +151,6 @@ class WebServerService : Service() {
     companion object {
         private const val CHANNEL_ID = "leafbook.web"
         private const val NOTIFICATION_ID = 0x1B0
+        private const val TAG = "LeafBook.Web"
     }
 }

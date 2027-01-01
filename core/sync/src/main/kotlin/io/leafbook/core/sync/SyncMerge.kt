@@ -61,9 +61,39 @@ object SyncMerge {
         if (remote.isEmpty()) return sortedHighlights(local)
         val byRange = LinkedHashMap<String, Highlight>()
         for (highlight in local + remote) {
-            val key = highlight.chapterIndex.toString() + ":" + highlight.startChar + ":" + highlight.endChar
+            val key = rangeKey(highlight)
             val existing = byRange[key]
             if (existing == null || highlight.updatedAt > existing.updatedAt) byRange[key] = highlight
+        }
+        return sortedHighlights(byRange.values.toList())
+    }
+
+    /**
+     * Puts the highlights of two sides together, with the state they last agreed on.
+     *
+     * [base] is what both sides last saw, by range and with the moment each was written;
+     * [local] is what this side has now and [remote] is what the other side has now. A range
+     * only one side has was added there after they last agreed, and is kept. A range both sides
+     * have is the newer one. A range one side dropped is gone, unless the other side wrote on
+     * it after they last agreed, in which case that later word wins.
+     */
+    fun mergeHighlights(
+        base: Map<String, Long>,
+        local: List<Highlight>,
+        remote: List<Highlight>,
+    ): List<Highlight> {
+        val mine = local.associateBy { rangeKey(it) }
+        val theirs = remote.associateBy { rangeKey(it) }
+        val byRange = LinkedHashMap<String, Highlight>()
+        for (key in base.keys + mine.keys + theirs.keys) {
+            val winner = when {
+                mine[key] != null && theirs[key] != null ->
+                    if (theirs[key]!!.updatedAt > mine[key]!!.updatedAt) theirs[key]!! else mine[key]!!
+                mine[key] != null -> if (writtenAfter(mine[key]!!.updatedAt, base[key])) mine[key] else null
+                theirs[key] != null -> if (writtenAfter(theirs[key]!!.updatedAt, base[key])) theirs[key] else null
+                else -> null
+            }
+            if (winner != null) byRange[key] = winner
         }
         return sortedHighlights(byRange.values.toList())
     }
@@ -76,14 +106,62 @@ object SyncMerge {
      */
     fun mergeBookmarks(local: List<Bookmark>, remote: List<Bookmark>): List<Bookmark> {
         if (remote.isEmpty()) return sortedBookmarks(local)
-        val byPlace = LinkedHashMap<Long, Bookmark>()
+        val byPlace = LinkedHashMap<String, Bookmark>()
         for (bookmark in local + remote) {
-            val key = (bookmark.chapterIndex.toLong() shl 32) or (bookmark.charOffset.toLong() and 0xFFFFFFFFL)
+            val key = placeKey(bookmark)
             val existing = byPlace[key]
             if (existing == null || bookmark.createdAt < existing.createdAt) byPlace[key] = bookmark
         }
         return sortedBookmarks(byPlace.values.toList())
     }
+
+    /**
+     * Puts the bookmarks of two sides together, with the state they last agreed on.
+     *
+     * [base] is what both sides last saw, by place and with the moment each was made;
+     * [local] is what this side has now and [remote] is what the other side has now. A place
+     * only one side has was added there after they last agreed, and is kept. A place both
+     * sides have is the earlier one, because a place keeps the date of the first visit. A
+     * place one side dropped is gone, unless the other side made it after they last agreed,
+     * in which case that later word wins.
+     */
+    fun mergeBookmarks(
+        base: Map<String, Long>,
+        local: List<Bookmark>,
+        remote: List<Bookmark>,
+    ): List<Bookmark> {
+        val mine = local.associateBy { placeKey(it) }
+        val theirs = remote.associateBy { placeKey(it) }
+        val byPlace = LinkedHashMap<String, Bookmark>()
+        for (key in base.keys + mine.keys + theirs.keys) {
+            val winner = when {
+                mine[key] != null && theirs[key] != null ->
+                    if (theirs[key]!!.createdAt < mine[key]!!.createdAt) theirs[key]!! else mine[key]!!
+                mine[key] != null -> if (writtenAfter(mine[key]!!.createdAt, base[key])) mine[key] else null
+                theirs[key] != null -> if (writtenAfter(theirs[key]!!.createdAt, base[key])) theirs[key] else null
+                else -> null
+            }
+            if (winner != null) byPlace[key] = winner
+        }
+        return sortedBookmarks(byPlace.values.toList())
+    }
+
+    /**
+     * Whether a mark was written after the two sides last looked at it.
+     *
+     * A mark that was not there when they looked was made afterwards, and stands. A mark that
+     * was there and has not been touched since is one the other side dropped.
+     */
+    private fun writtenAfter(moment: Long, seen: Long?): Boolean =
+        seen == null || moment > seen
+
+    /** What makes two highlights the same highlight: where they are. */
+    fun rangeKey(highlight: Highlight): String =
+        highlight.chapterIndex.toString() + ":" + highlight.startChar + ":" + highlight.endChar
+
+    /** What makes two bookmarks the same bookmark: where they are. */
+    fun placeKey(bookmark: Bookmark): String =
+        bookmark.chapterIndex.toString() + ":" + bookmark.charOffset
 
     /**
      * Where the book stands on the shelf, when two devices say different things.

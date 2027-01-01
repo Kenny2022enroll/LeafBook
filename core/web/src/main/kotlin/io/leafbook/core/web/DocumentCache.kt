@@ -2,6 +2,7 @@ package io.leafbook.core.web
 
 import io.leafbook.core.parser.BookDocument
 import io.leafbook.core.parser.BookDocumentFactory
+import io.leafbook.core.parser.ParseException
 import java.io.File
 
 /**
@@ -31,7 +32,7 @@ class DocumentCache(private val source: BookSource, private val maxBooks: Int = 
             temp.deleteOnExit()
             temp.writeBytes(source.bookBytes(hash))
         }
-        val document = BookDocumentFactory.open(file, fileName = source.fileName(hash))
+        val document = open(file, hash)
 
         synchronized(lock) {
             val existing = entries[hash]
@@ -50,6 +51,21 @@ class DocumentCache(private val source: BookSource, private val maxBooks: Int = 
             }
         }
         return document
+    }
+
+    /**
+     * Opens the book, turning any failure into an error the reader can be told about.
+     *
+     * A book that cannot be opened - not enough memory, a file that is not what it says -
+     * must not reach the thread that asked: on Android an uncaught failure in any thread
+     * takes the whole app down.
+     */
+    private suspend fun open(file: File, hash: String): BookDocument = try {
+        BookDocumentFactory.open(file, fileName = source.fileName(hash))
+    } catch (e: ParseException) {
+        throw e
+    } catch (e: Throwable) {
+        throw ParseException("The book could not be opened", e)
     }
 
     /** The picture [source] of the book with [hash]. */

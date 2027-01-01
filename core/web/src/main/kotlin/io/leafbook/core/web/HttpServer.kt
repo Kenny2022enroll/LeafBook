@@ -1,5 +1,7 @@
 package io.leafbook.core.web
 
+import io.leafbook.core.common.log.AppLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -31,6 +33,9 @@ class HttpServer(
     private var socket: ServerSocket? = null
     private var pool: ExecutorService? = null
 
+    /** A request whose body is larger than the phone is willing to hold. */
+    private class BodyTooLarge : Exception()
+
     /** Starts listening and returns the port it listens on. */
     fun start(): Int {
         val server = ServerSocket(port, BACKLOG, InetAddress.getByName(ANY_ADDRESS))
@@ -56,8 +61,17 @@ class HttpServer(
                 server.accept()
             } catch (e: IOException) {
                 if (server.isClosed) break else continue
+            } catch (e: Throwable) {
+                // Even a failure that is not an exception may not stop the server: the
+                // reader in the browser would find it dead and blame the phone.
+                AppLog.w(TAG, "the web reader could not take a connection", e)
+                continue
             }
-            threads.execute { serve(client) }
+            try {
+                threads.execute { serve(client) }
+            } catch (e: Throwable) {
+                runCatching { client.close() }
+            }
         }
     }
 
@@ -67,12 +81,23 @@ class HttpServer(
             client.soTimeout = TIMEOUT_MILLIS
             val input = BufferedInputStream(client.getInputStream())
             val output = BufferedOutputStream(client.getOutputStream())
-            val request = readRequest(input) ?: return
-            val response = runBlocking { api.handle(request) }
+            val response = try {
+                val request = readRequest(input) ?: return
+                runBlocking { api.handle(request) }
+            } catch (e: BodyTooLarge) {
+                refused()
+            }
             write(output, response)
             output.flush()
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             // A browser that walks away mid-request is ordinary; there is nothing to say.
+            // A failure that is not an exception - not enough memory, a class that is not
+            // there - must not get out either: on Android an uncaught failure in any
+            // thread takes the whole app down, and a reader in a browser must never be
+            // able to do that to the phone.
+            AppLog.w(TAG, "the web reader could not answer a request", e)
         } finally {
             runCatching { client.close() }
         }
@@ -99,6 +124,9 @@ class HttpServer(
                 CODE_HEADER -> code = value
             }
         }
+        // A body that says it is huge is not read: the phone would have to hold it
+        // in memory, and no browser sends one this big.
+        if (contentLength > MAX_BODY_BYTES) throw BodyTooLarge()
         val body = if (contentLength > 0) readFully(input, contentLength) else ByteArray(0)
         val question = target.indexOf('?')
         val path = if (question < 0) target else target.substring(0, question)
@@ -113,6 +141,9 @@ class HttpServer(
             val value = input.read()
             if (value < 0) return if (line.isEmpty()) null else line.toString()
             if (value == LINE_FEED) return line.toString().removeSuffix("\r")
+            // A line that never ends is not a request; reading it further would only
+            // take the memory of the phone away from the book being read.
+            if (line.length >= MAX_LINE_CHARS) return null
             line.append(value.toChar())
         }
     }
@@ -142,12 +173,17 @@ class HttpServer(
         output.write(response.body)
     }
 
+    /** The answer to a request the phone will not read. */
+    private fun refused(): WebResponse =
+        WebResponse(413, "text/plain; charset=utf-8", "这个请求太大了".toByteArray(Charsets.UTF_8))
+
     private fun reason(status: Int): String = when (status) {
         200 -> "OK"
         400 -> "Bad Request"
         401 -> "Unauthorized"
         404 -> "Not Found"
         405 -> "Method Not Allowed"
+        413 -> "Payload Too Large"
         500 -> "Internal Server Error"
         else -> "Unknown"
     }
@@ -158,6 +194,15 @@ class HttpServer(
 
         /** The header a device presents its pairing code in. */
         const val CODE_HEADER = "x-leafbook-code"
+
+        /** What the lines of the server are called in the log. */
+        private const val TAG = "LeafBook.Web"
+
+        /** The most a request may claim to carry; no browser sends more than this. */
+        private const val MAX_BODY_BYTES = 256 * 1024
+
+        /** The most a request line or a header may be long. */
+        private const val MAX_LINE_CHARS = 8 * 1024
 
         private const val ANY_ADDRESS = "0.0.0.0"
         private const val BACKLOG = 16
